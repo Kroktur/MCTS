@@ -11,6 +11,9 @@
 #include <numbers>
 
 #include "KTR/Tools/KTR_Random.h"
+
+//TODO Implement MCTS Solver
+//https://www.researchgate.net/publication/220962507_Monte-Carlo_Tree_Search_Solver
 namespace mcts
 {
 	template<typename T>
@@ -205,7 +208,6 @@ namespace mcts
 			return *this;
 		}
 	public:
-		// TODO constructor copy / move 
 		void UpdateTree(move_id_t move)
 		{
 			auto& children = m_current->children[root];
@@ -247,6 +249,7 @@ namespace mcts
 			for (std::size_t i = 0 ; i < children.childCount ; ++i,++startChild)
 			{
 				auto& cStat = m_current->stats[startChild];
+				
 				if (cStat.n <= bestN)
 					continue;
 				bestN = cStat.n;
@@ -375,7 +378,7 @@ namespace mcts
 					ft_t exploitation = cStat.w[stat.playerId] * nInv;
 					ft_t exploration = std::sqrt(log * nInv);
 					ft_t uct = exploitation + C * exploration;
-
+					uct += m_rootGameState.UctBonus(m_current->actions[curChild].action);
 					if (uct <= res)
 						continue;
 
@@ -429,7 +432,6 @@ namespace mcts
 
 			for (std::size_t i = 0; i < maxSim; ++i)
 			{
-				assert(!moves.empty() && "should never append");
 				m_rootGameState.SimulatePlay(m_gen);
 				if (m_rootGameState.IsTerminal())
 					return;
@@ -453,7 +455,7 @@ namespace mcts
 		bool TryExpandChild(node_id_t parent)
 		{
 			// get the moves
-			m_rootGameState.GetLegalMoves(m_moves);
+			m_rootGameState.GetLegalMoves(m_moves,m_gen);
 
 			// store the last will be the first child
 			std::size_t last = m_current->Size();

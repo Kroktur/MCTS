@@ -32,7 +32,7 @@
 
 
 
-struct Quoridor : public GameState<Quoridor>
+struct Quoridor : public mcts::GameState<Quoridor>
 {
 public:
 	Quoridor() = default;
@@ -77,7 +77,7 @@ public:
 
 
 
-
+	
 
 
 
@@ -118,7 +118,7 @@ public:
 	{
 		return m_pawn[0] / 9 == 8 || m_pawn[1] / 9 == 0;
 	}   
-	void GetLegalMovesImpl(std::vector<std::uint64_t>& v) const
+	void GetLegalMovesImpl(std::vector<std::uint64_t>& v,KTR::Random::default_bit_gen_type& gen) const
 	{
 		v.clear();
 		if (IsTerminalImpl()) return;
@@ -136,6 +136,32 @@ public:
 							v.push_back(MakeWallMove(vert != 0, r, c));
 
 		if (v.empty()) v.push_back(kPass);
+	}
+	float UctBonusImpl(std::uint64_t) const
+	{
+		return  0.0f;
+	}
+	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g)
+	{
+		std::uint64_t m[kMaxMoves];
+		int n = PawnMoves(m);
+		if (m_wallsLeft[m_current] > 0)
+			for (int v = 0; v < 2; ++v)
+				for (int r = 0; r < 8; ++r)
+					for (int c = 0; c < 8; ++c)
+						if (WallFree(v, r, c)) m[n++] = MakeWallMove(v, r, c);
+
+		std::uint64_t pick = kPass;
+		while (n > 0)
+		{
+			const int k = static_cast<int>(g() % n);
+			if (!IsWallMove(m[k]) || WallLegal(IsVertical(m[k]), (m[k] & 63) / 8, m[k] & 7))
+			{
+				pick = m[k]; break;
+			}
+			m[k] = m[--n];
+		}
+		PlayImpl(pick);
 	}
 	// TODO end obligatory
 
@@ -288,28 +314,7 @@ public:
 			&& m_wallsLeft[0] == o.m_wallsLeft[0] && m_wallsLeft[1] == o.m_wallsLeft[1] && m_current == o.m_current;
 	}
 
-	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g)
-	{
-		std::uint64_t m[kMaxMoves];
-		int n = PawnMoves(m);
-		if (m_wallsLeft[m_current] > 0)
-			for (int v = 0; v < 2; ++v)
-				for (int r = 0; r < 8; ++r)
-					for (int c = 0; c < 8; ++c)
-						if (WallFree(v, r, c)) m[n++] = MakeWallMove(v, r, c);
-
-		std::uint64_t pick = kPass;
-		while (n > 0)
-		{
-			const int k = static_cast<int>(g() % n);
-			if (!IsWallMove(m[k]) || WallLegal(IsVertical(m[k]), (m[k] & 63) / 8, m[k] & 7))
-			{
-				pick = m[k]; break;
-			}
-			m[k] = m[--n];
-		}
-		PlayImpl(pick);
-	}
+	
 
 private:
 	std::uint64_t m_hWalls = 0;                 // bit r*8+c : mur horizontal ancre en (r,c)

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "IGameState.h"
 #include "Mcts.h"
 #include "QuoridorGameState.h"
 
@@ -45,12 +46,12 @@ int main(int argc, char** argv)
 	std::cout << "SIZEEEE" << sizeof(tree);
 	std::cout << "Coups : e2 (pion), e3h ou e3v (mur, a1..h8), pass, q (quitter)\n"
 		<< "X (joueur 0) vise la ligne 9, O (joueur 1) vise la ligne 1.\n\n";
-
+	KTR::Random::default_bit_gen_type gen;
 	for (int ply = 0; !state.IsTerminal(); ++ply)
 	{
 		if (ply >= 400) { std::cout << "Limite de 400 coups : nulle.\n"; return 0; }
 		state.Print();
-		state.GetLegalMoves(moves);
+		state.GetLegalMoves(moves,gen);
 		const int player = state.GetPlayerId();
 		std::uint64_t move = 0;
 
@@ -84,6 +85,9 @@ int main(int argc, char** argv)
 		}
 		state.Play(move);
 	}
+
+
+
 
 	state.Print();
 	std::cout << "Victoire de " << (state.Winner() == 0 ? "X" : "O") << " !\n";
