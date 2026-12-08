@@ -137,32 +137,8 @@ public:
 
 		if (v.empty()) v.push_back(kPass);
 	}
-	float UctBonusImpl(std::uint64_t) const
-	{
-		return  0.0f;
-	}
-	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g)
-	{
-		std::uint64_t m[kMaxMoves];
-		int n = PawnMoves(m);
-		if (m_wallsLeft[m_current] > 0)
-			for (int v = 0; v < 2; ++v)
-				for (int r = 0; r < 8; ++r)
-					for (int c = 0; c < 8; ++c)
-						if (WallFree(v, r, c)) m[n++] = MakeWallMove(v, r, c);
-
-		std::uint64_t pick = kPass;
-		while (n > 0)
-		{
-			const int k = static_cast<int>(g() % n);
-			if (!IsWallMove(m[k]) || WallLegal(IsVertical(m[k]), (m[k] & 63) / 8, m[k] & 7))
-			{
-				pick = m[k]; break;
-			}
-			m[k] = m[--n];
-		}
-		PlayImpl(pick);
-	}
+	
+	
 	// TODO end obligatory
 
 
@@ -313,8 +289,46 @@ public:
 		return m_hWalls == o.m_hWalls && m_vWalls == o.m_vWalls && m_pawn[0] == o.m_pawn[0] && m_pawn[1] == o.m_pawn[1]
 			&& m_wallsLeft[0] == o.m_wallsLeft[0] && m_wallsLeft[1] == o.m_wallsLeft[1] && m_current == o.m_current;
 	}
-
 	
+	std::uint64_t PickUniformMove(KTR::Random::default_bit_gen_type& g) const
+	{
+		if (IsTerminalImpl())
+			return std::numeric_limits<std::uint64_t>::max();
+
+		std::uint64_t m[kMaxMoves];
+		int n = PawnMoves(m);
+		if (m_wallsLeft[m_current] > 0)
+			for (int v = 0; v < 2; ++v)
+				for (int r = 0; r < 8; ++r)
+					for (int c = 0; c < 8; ++c)
+						if (WallFree(v != 0, r, c))
+							m[n++] = MakeWallMove(v != 0, r, c);
+
+		while (n > 0)
+		{
+			std::uniform_int_distribution<int> dist(0, n - 1);   // pas de biais du modulo
+			const int k = dist(g);
+			if (!IsWallMove(m[k]) ||
+				WallLegal(IsVertical(m[k]), static_cast<int>((m[k] & 0x3F) / 8), static_cast<int>(m[k] & 7)))
+				return m[k];
+			m[k] = m[--n];
+		}
+		return kPass;   // cohérent avec GetLegalMovesImpl
+	}
+
+	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g)
+	{
+		const std::uint64_t mv = PickUniformMove(g);
+		if (mv != std::numeric_limits<std::uint64_t>::max())
+			PlayImpl(mv);
+	}
+
+	std::uint64_t SimulateBiasPlayImpl(KTR::Random::default_bit_gen_type& gen) const
+	{
+		return PickUniformMove(gen);   // plus de vector static, donc thread-safe
+	}
+
+	float UctBonusImpl(std::uint64_t) const { return 0.0f; }
 
 private:
 	std::uint64_t m_hWalls = 0;                 // bit r*8+c : mur horizontal ancre en (r,c)

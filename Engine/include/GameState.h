@@ -59,6 +59,7 @@ HasFunction(IsTerminalImpl);
 HasFunction(GetLegalMovesImpl);
 HasFunction(SimulatePlayImpl);
 HasFunction(UctBonusImpl);
+HasFunction(SimulateBiasPlayImpl);
 namespace mcts
 {
 
@@ -114,7 +115,12 @@ namespace mcts
 				return static_cast<const crtp_type*>(this)->UctBonusImpl(move);
 			return static_cast<info_t::ft_type>(0);
 		}
-
+		info_t::move_t SimulateBiasPlay(KTR::Random::default_bit_gen_type& gen) const
+		{
+			if constexpr (has_function_SimulateBiasPlayImpl_v<const crtp_type, info_t::move_t, KTR::Random::default_bit_gen_type&>)
+				return static_cast<const crtp_type*>(this)->SimulateBiasPlayImpl(gen);
+			return info_t::invalidMove;
+		}
 	};
 
 

@@ -27,7 +27,7 @@ static std::string ToText(std::uint64_t m)
 int main(int argc, char** argv)
 {
 	int human = 0;
-	std::size_t iterations = 10'000, maxSim = 100'000'000'000;
+	std::size_t iterations = 20'000, maxSim = 100'000;
 	try
 	{
 		if (argc > 1) human = std::stoi(argv[1]);

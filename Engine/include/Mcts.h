@@ -14,6 +14,8 @@
 
 //TODO Implement MCTS Solver
 //https://www.researchgate.net/publication/220962507_Monte-Carlo_Tree_Search_Solver
+
+
 namespace mcts
 {
 	template<typename T>
@@ -52,10 +54,16 @@ namespace mcts
 	enum class StatFlags : std::uint8_t
 	{
 		TerminalFlag = (1 << 0),
-		WinFlag = (1 << 1),
-		LostFlag = (1 << 2),
-		DrawFlag = (1 << 3),
+		SolvedFlag = (1 << 1),
 		None = 0
+	};
+
+	enum class SolveResult : std::uint8_t
+	{
+		Unknown = 0,
+		Win = (1 << 0),
+		Loss = (1 << 1),
+		Draw = (1 << 2)
 	};
 
 	template<std::uint32_t playerCountT>
@@ -64,6 +72,7 @@ namespace mcts
 		static constexpr std::uint32_t playerCount = playerCountT;
 		std::uint32_t n = 0;
 		std::array<ft_t, playerCount> w = {};
+		std::array<SolveResult, playerCount> results = {};
 		player_id_t playerId = invalidPlayerId;
 		std::uint8_t flags = static_cast<std::uint8_t>(StatFlags::None);
 	};
@@ -150,6 +159,7 @@ namespace mcts
 	{
 		using game_state_t = T;
 		static constexpr ft_t C = CV;
+		static constexpr  std::size_t minSimUCT = 0;
 
 		using Area_t = Area < game_state_t,C > ;
 		static constexpr player_id_t playerCount = game_state_t::GetPlayerCount();
@@ -180,7 +190,7 @@ namespace mcts
 			m_areas = std::move(other.m_areas);
 			m_moves = std::move(other.m_moves);
 			m_rootGameState = std::move(other.m_rootGameState);
-			m_copyRootGameState = std::move(other.m_rootGameState);
+			m_copyRootGameState = std::move(other.m_copyRootGameState);
 			m_current = &m_areas[first == true ? 0 : 1];
 			m_other = &m_areas[first == true ? 1 : 0];
 			other.m_current = nullptr;
@@ -200,7 +210,7 @@ namespace mcts
 			m_areas = std::move(other.m_areas);
 			m_moves = std::move(other.m_moves);
 			m_rootGameState = std::move(other.m_rootGameState);
-			m_copyRootGameState = std::move(other.m_rootGameState);
+			m_copyRootGameState = std::move(other.m_copyRootGameState);
 			m_current = &m_areas[first == true ? 0 : 1];
 			m_other = &m_areas[first == true ? 1 : 0];
 			other.m_current = nullptr;
@@ -228,6 +238,8 @@ namespace mcts
 			{
 				m_rootGameState = m_copyRootGameState;
 				node_id_t node = Select(root);
+				if (node == invalidNodeId)
+					continue;
 				if (Expand(node))
 					Simulate(node, maxSim);
 				RetroPropagation(node);
@@ -339,7 +351,7 @@ namespace mcts
 				if (current != root)
 					m_rootGameState.Play(m_current->actions[current].action);
 
-				if (m_current->stats[current].flags & static_cast<std::uint8_t>(StatFlags::TerminalFlag))
+				if (m_current->stats[current].flags & (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag)))
 					return current;
 
 
@@ -356,37 +368,67 @@ namespace mcts
 				auto& children = m_current->children[current];
 				auto& stat = m_current->stats[current];
 
-
-
-				// log for uct
-				ft_t log = std::log(stat.n);
-
-				ft_t res = std::numeric_limits<ft_t>::lowest();
 				node_id_t id = invalidNodeId;
-				node_id_t curChild = children.firstChild;
-				for (std::uint32_t i = 0 ; i < children.childCount ; ++i, ++curChild)
+
+				if (stat.n < minSimUCT)
 				{
-					auto& cStat = m_current->stats[curChild];
-					// if node unvisited return it 
-					if (cStat.n == 0)
+					move_id_t move = m_rootGameState.SimulateBiasPlay(m_gen);
+					if (move != invalidMove)
 					{
-						return curChild;
+						for (std::size_t i = 0; i < children.childCount; ++i)
+						{
+							if (move != m_current->actions[children.firstChild + i].action)
+								continue;
+							id = children.firstChild + i;
+							break;
+							
+						}
 					}
-				
-					ft_t nInv = static_cast<ft_t>(1) / static_cast<ft_t>(cStat.n);
-					// take the w from the right player
-					ft_t exploitation = cStat.w[stat.playerId] * nInv;
-					ft_t exploration = std::sqrt(log * nInv);
-					ft_t uct = exploitation + C * exploration;
-					uct += m_rootGameState.UctBonus(m_current->actions[curChild].action);
-					if (uct <= res)
-						continue;
-
-					res = uct;
-					id = curChild;
+					else
+						id = children.firstChild;
+					
 				}
+				else
+				{
+					// log for uct
+					ft_t log = std::log(stat.n);
 
-				assert(id != invalidNodeId && "id invalid");
+					ft_t res = std::numeric_limits<ft_t>::lowest();
+
+					node_id_t curChild = children.firstChild;
+					for (std::uint32_t i = 0; i < children.childCount; ++i, ++curChild)
+					{
+						auto& cStat = m_current->stats[curChild];
+
+						//TODO add solved flag to avoid loop on the same state
+						/*if (cStat.flags & static_cast<std::uint8_t>(StatFlags::SolvedFlag))
+							continue;*/
+
+						// if node unvisited return it 
+						if (cStat.n == 0)
+						{
+							return curChild;
+						}
+
+						ft_t nInv = static_cast<ft_t>(1) / static_cast<ft_t>(cStat.n);
+						// take the w from the right player
+						ft_t exploitation = cStat.w[stat.playerId] * nInv;
+						ft_t exploration = std::sqrt(log * nInv);
+						ft_t uct = exploitation + C * exploration;
+
+						// decrease as n increases to avoid loop on the same state
+						uct += m_rootGameState.UctBonus(m_current->actions[curChild].action) * nInv;
+
+
+						if (uct <= res)
+							continue;
+
+						res = uct;
+						id = curChild;
+					}
+				}
+				if (id == invalidNodeId)
+					return current;
 				current = id;
 			}
 			// should never go here
@@ -401,27 +443,25 @@ namespace mcts
 			if (stat.n != 0)
 			{
 				// if terminate state false 
-				if (stat.flags & static_cast<std::uint8_t>(StatFlags::TerminalFlag))
+				if (stat.flags & (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag)))
 					return false;
 				// if state already create true to avoid loop on the same state
 				return true;
 			}
-			player_id_t parentPlayer = m_rootGameState.GetPlayerId();
 			m_rootGameState.Play(m_current->actions[current].action);
-
 			stat.playerId = m_rootGameState.GetPlayerId();
 			if (!m_rootGameState.IsTerminal())
 				return true;
 				
-			stat.flags |= static_cast<std::uint8_t>(StatFlags::TerminalFlag);
-			ft_t res = m_rootGameState.GetPlayerResult(parentPlayer);
+			stat.flags |= static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag);
 
-			if (res == static_cast<ft_t>(1.0))
-				stat.flags |= static_cast<std::uint8_t>(StatFlags::WinFlag);
-			else if (res == static_cast<ft_t>(0.0))
-				stat.flags |= static_cast<std::uint8_t>(StatFlags::LostFlag);
-			else
-				stat.flags |= static_cast<std::uint8_t>(StatFlags::DrawFlag);
+			for (player_id_t i = 0; i < playerCount; ++i)
+			{
+				// if the player won set the result to win else if lost set to loss else draw
+				stat.results[i] = m_rootGameState.GetPlayerResult(i) == 1.0 ? SolveResult::Win 
+				: m_rootGameState.GetPlayerResult(i) == 0.0 ? SolveResult::Loss 
+				: SolveResult::Draw;
+			}
 
 			return false;
 		}
@@ -439,6 +479,9 @@ namespace mcts
 		}
 		void RetroPropagation(node_id_t current)
 		{
+			if (current == invalidNodeId ||current == root)
+				return;
+
 			std::array<ft_t, playerCount> res;
 			for (player_id_t i = 0; i < playerCount; ++i)
 				res[i] = m_rootGameState.GetPlayerResult(i);
@@ -448,9 +491,12 @@ namespace mcts
 				auto& stat = m_current->stats[current];
 				++stat.n;
 				for (player_id_t i = 0; i < playerCount; ++i)
+				{
 					stat.w[i] += res[i];
+				}
 				current = m_current->parents[current].parent;
 			}
+			
 		}
 		bool TryExpandChild(node_id_t parent)
 		{
