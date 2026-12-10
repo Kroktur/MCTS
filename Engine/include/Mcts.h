@@ -11,6 +11,7 @@
 #include <numbers>
 
 #include "KTR/Tools/KTR_Random.h"
+#include "KTR/Tools/KTR_Chrono.h"
 
 //TODO Implement MCTS Solver
 //https://www.researchgate.net/publication/220962507_Monte-Carlo_Tree_Search_Solver
@@ -255,10 +256,13 @@ namespace mcts
 			}
 			SwapTree(it, move);
 		}
-		//TODO refactor with KTR_TIME
-		[[nodiscard]] move_id_t PickAction(std::size_t maxIteration, std::size_t maxSim)
+		using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
+		template<KTR::duration::ValidDurationType durT>
+		move_id_t PickAction(durT duration, std::size_t maxSim)
 		{
-			for (std::size_t i = 0; i < maxIteration ;++i)
+			static constexpr std::size_t sampling = 32;
+			auto t0 = clock_type::Now();
+			for (std::size_t i = 0; i < sampling; ++i)
 			{
 				m_rootGameState = m_copyRootGameState;
 				node_id_t node = Select(root);
@@ -268,13 +272,35 @@ namespace mcts
 					Simulate(node, maxSim);
 				RetroPropagation(node);
 			}
+			auto t1 = clock_type::Now();
+			auto delta = t1 - t0;
+			duration -= delta;
+
+			while (duration > delta)
+			{
+				t0 = clock_type::Now();
+				for (std::size_t i = 0; i < sampling; ++i)
+				{
+					m_rootGameState = m_copyRootGameState;
+					node_id_t node = Select(root);
+					if (node == invalidNodeId)
+						continue;
+					if (Expand(node))
+						Simulate(node, maxSim);
+					RetroPropagation(node);
+				}
+				t1 = clock_type::Now();
+				duration -= (t1 - t0);
+			}
+
 			node_id_t result = Best(root);
 			if (result == root)
 				return invalidMove;
-			move_id_t moveR = m_current->actions[static_cast<std::size_t>(result)].action;
-			SwapTree(result,moveR);
+			move_id_t moveR = m_current->actions[result].action;
+			SwapTree(result, moveR);
 			return moveR;
 		}
+
 	private:
 		[[nodiscard]] node_id_t Best(node_id_t current)
 		{

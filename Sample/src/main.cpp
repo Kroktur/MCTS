@@ -75,7 +75,14 @@ int main(int argc, char** argv)
 		}
 		else
 		{
-			move = tree.PickAction(iterations, maxSim);   // avance deja l'arbre
+			using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
+
+			auto t0 = clock_type::Now();
+			static constexpr float timeS = 1.0f;
+			move = tree.PickAction(KTR::duration::seconds_type<float>(timeS), maxSim);
+			auto t1 = clock_type::Now();
+			float sec = KTR::chrono::Function::DurationCast<KTR::duration::seconds_type<float>>(t1 - t0).count();
+			assert(sec - timeS < 0.005f);
 			if (std::find(moves.begin(), moves.end(), move) == moves.end())
 			{
 				std::cerr << "Erreur : le MCTS n'a pas renvoye un coup legal.\n";
