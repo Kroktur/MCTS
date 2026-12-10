@@ -330,6 +330,8 @@ public:
 
 	float UctBonusImpl(std::uint64_t) const { return 0.0f; }
 
+
+
 private:
 	std::uint64_t m_hWalls = 0;                 // bit r*8+c : mur horizontal ancre en (r,c)
 	std::uint64_t m_vWalls = 0;                 // bit r*8+c : mur vertical ancre en (r,c)
@@ -341,4 +343,396 @@ private:
 static_assert(sizeof(Quoridor) == 24);
 
 
+
+
+
+class TicTacToeGameState final : public mcts::GameState<TicTacToeGameState>
+{
+public:
+	using info_t = mcts::GameStateInfo;
+	using move_t = info_t::move_t;
+	using player_id_t = info_t::player_id_t;
+	using random_t = KTR::Random::default_bit_gen_type;
+
+	static constexpr player_id_t playerCountImpl()
+	{
+		return 2;
+	}
+
+	TicTacToeGameState() = default;
+
+	[[nodiscard]] player_id_t GetPlayerIdImpl() const
+	{
+		return m_currentPlayer;
+	}
+
+	[[nodiscard]] bool IsTerminalImpl() const
+	{
+		return m_winner != info_t::invalidPlayerId
+			|| m_boardFull;
+	}
+
+	[[nodiscard]] float GetPlayerResultImpl(player_id_t id) const
+	{
+		if (!IsTerminalImpl())
+			return info_t::invalidFt;
+
+		if (m_winner == info_t::invalidPlayerId)
+			return 0.0f; // Draw
+
+		return id == m_winner ? 1.0f : -1.0f;
+	}
+
+	void PlayImpl(move_t move)
+	{
+		if (IsTerminalImpl() || move >= 9)
+			return;
+
+		const auto cell = static_cast<std::uint8_t>(move);
+
+		if (m_board[cell] != Empty)
+			return;
+
+		m_board[cell] = m_currentPlayer;
+		UpdateTerminalState(cell);
+
+		if (!IsTerminalImpl())
+			m_currentPlayer = 1 - m_currentPlayer;
+	}
+
+	void GetLegalMovesImpl(
+		std::vector<move_t>& moves,
+		random_t& /*gen*/) const
+	{
+		moves.clear();
+
+		if (IsTerminalImpl())
+			return;
+
+		for (move_t i = 0; i < 9; ++i)
+		{
+			if (m_board[i] == Empty)
+				moves.push_back(i);
+		}
+	}
+
+	void SimulatePlayImpl(random_t& gen)
+	{
+		while (!IsTerminalImpl())
+		{
+			std::vector<move_t> moves;
+			GetLegalMovesImpl(moves, gen);
+
+			if (moves.empty())
+				break;
+
+			std::uniform_int_distribution<std::size_t> dist(
+				0, moves.size() - 1);
+
+			PlayImpl(moves[dist(gen)]);
+		}
+	}
+
+	[[nodiscard]] move_t SimulateBiasPlayImpl(random_t& gen) const
+	{
+		std::vector<move_t> moves;
+		GetLegalMovesImpl(moves, gen);
+
+		if (moves.empty())
+			return info_t::invalidMove;
+
+		std::uniform_int_distribution<std::size_t> dist(
+			0, moves.size() - 1);
+
+		return moves[dist(gen)];
+	}
+
+	[[nodiscard]] const std::array<std::uint8_t, 9>& GetBoard() const
+	{
+		return m_board;
+	}
+
+private:
+	static constexpr std::uint8_t Empty = 2;
+
+	std::array<std::uint8_t, 9> m_board =
+	{
+		Empty, Empty, Empty,
+		Empty, Empty, Empty,
+		Empty, Empty, Empty
+	};
+
+	player_id_t m_currentPlayer = 0;
+	player_id_t m_winner = info_t::invalidPlayerId;
+	bool m_boardFull = false;
+
+	void UpdateTerminalState(std::uint8_t cell)
+	{
+		constexpr std::array<std::array<std::uint8_t, 3>, 8> lines =
+		{ {
+			{{0, 1, 2}},
+			{{3, 4, 5}},
+			{{6, 7, 8}},
+			{{0, 3, 6}},
+			{{1, 4, 7}},
+			{{2, 5, 8}},
+			{{0, 4, 8}},
+			{{2, 4, 6}}
+		} };
+
+		const auto player = m_board[cell];
+
+		for (const auto& line : lines)
+		{
+			if (m_board[line[0]] == player
+				&& m_board[line[1]] == player
+				&& m_board[line[2]] == player)
+			{
+				m_winner = player;
+				return;
+			}
+		}
+
+		m_boardFull = std::ranges::none_of(
+			m_board,
+			[](std::uint8_t value) { return value == Empty; });
+	}
+};
+
+
+
+class ConnectFourGameState final
+	: public mcts::GameState<ConnectFourGameState>
+{
+public:
+	using info_t = mcts::GameStateInfo;
+	using move_t = info_t::move_t;
+	using player_id_t = info_t::player_id_t;
+	using random_t = KTR::Random::default_bit_gen_type;
+
+	static constexpr int Width = 7;
+	static constexpr int Height = 6;
+	static constexpr int CellCount = Width * Height;
+
+	static constexpr player_id_t playerCountImpl()
+	{
+		return 2;
+	}
+
+	ConnectFourGameState() = default;
+
+	[[nodiscard]] player_id_t GetPlayerIdImpl() const
+	{
+		return m_currentPlayer;
+	}
+
+	[[nodiscard]] bool IsTerminalImpl() const
+	{
+		return m_winner != info_t::invalidPlayerId
+			|| m_moveCount == CellCount;
+	}
+
+	[[nodiscard]] float GetPlayerResultImpl(player_id_t id) const
+	{
+		if (!IsTerminalImpl())
+			return info_t::invalidFt;
+
+		// Match nul
+		if (m_winner == info_t::invalidPlayerId)
+			return 0.5f;
+
+		// Victoire / défaite
+		return id == m_winner ? 1.0f : 0.0f;
+	}
+
+	void PlayImpl(move_t move)
+	{
+		if (IsTerminalImpl() || move >= Width)
+			return;
+
+		const int col = static_cast<int>(move);
+
+		// Trouver la case libre la plus basse
+		for (int row = 0; row < Height; ++row)
+		{
+			const int index = Index(row, col);
+
+			if (m_board[index] != Empty)
+				continue;
+
+			m_board[index] = m_currentPlayer;
+			++m_moveCount;
+
+			if (IsWinningMove(row, col, m_currentPlayer))
+			{
+				m_winner = m_currentPlayer;
+				return;
+			}
+
+			if (m_moveCount < CellCount)
+				m_currentPlayer = 1 - m_currentPlayer;
+
+			return;
+		}
+
+		// Colonne pleine : coup ignoré
+	}
+
+	void GetLegalMovesImpl(
+		std::vector<move_t>& moves,
+		random_t& /*gen*/) const
+	{
+		moves.clear();
+
+		if (IsTerminalImpl())
+			return;
+
+		for (move_t col = 0; col < Width; ++col)
+		{
+			// La case du haut doit être libre
+			if (m_board[Index(Height - 1, static_cast<int>(col))]
+				== Empty)
+			{
+				moves.push_back(col);
+			}
+		}
+	}
+
+	void SimulatePlayImpl(random_t& gen)
+	{
+		while (!IsTerminalImpl())
+		{
+			std::vector<move_t> moves;
+			GetLegalMovesImpl(moves, gen);
+
+			if (moves.empty())
+				break;
+
+			std::uniform_int_distribution<std::size_t> dist(
+				0, moves.size() - 1);
+
+			PlayImpl(moves[dist(gen)]);
+		}
+	}
+
+	[[nodiscard]] move_t SimulateBiasPlayImpl(
+		random_t& gen) const
+	{
+		std::vector<move_t> moves;
+		GetLegalMovesImpl(moves, gen);
+
+		if (moves.empty())
+			return info_t::invalidMove;
+
+		std::uniform_int_distribution<std::size_t> dist(
+			0, moves.size() - 1);
+
+		return moves[dist(gen)];
+	}
+
+	[[nodiscard]] const std::array<std::uint8_t, CellCount>&
+		GetBoard() const
+	{
+		return m_board;
+	}
+
+	[[nodiscard]] player_id_t GetWinner() const
+	{
+		return m_winner;
+	}
+
+	[[nodiscard]] int GetMoveCount() const
+	{
+		return m_moveCount;
+	}
+
+private:
+	static constexpr std::uint8_t Empty = 2;
+
+	// row 0 = bas du plateau
+	// row 5 = haut du plateau
+	std::array<std::uint8_t, CellCount> m_board = []
+		{
+			std::array<std::uint8_t, CellCount> board{};
+			board.fill(Empty);
+			return board;
+		}();
+
+	player_id_t m_currentPlayer = 0;
+	player_id_t m_winner = info_t::invalidPlayerId;
+
+	int m_moveCount = 0;
+
+	[[nodiscard]] static constexpr int Index(
+		int row,
+		int col)
+	{
+		return row * Width + col;
+	}
+
+	[[nodiscard]] bool IsInside(
+		int row,
+		int col) const
+	{
+		return row >= 0 && row < Height
+			&& col >= 0 && col < Width;
+	}
+
+	[[nodiscard]] int CountDirection(
+		int row,
+		int col,
+		int dr,
+		int dc,
+		player_id_t player) const
+	{
+		int count = 0;
+
+		row += dr;
+		col += dc;
+
+		while (IsInside(row, col)
+			&& m_board[Index(row, col)] == player)
+		{
+			++count;
+			row += dr;
+			col += dc;
+		}
+
+		return count;
+	}
+
+	[[nodiscard]] bool IsWinningMove(
+		int row,
+		int col,
+		player_id_t player) const
+	{
+		// Horizontal, vertical, diagonale /
+		// et diagonale 
+            constexpr std::array<std::array<int, 2>, 4> directions =
+		{
+			{
+				{ { 0, 1 } },
+				{ {1, 0} },
+				{ {1, 1} },
+				{ {1, -1} }
+			}
+		};
+
+		for (const auto& direction : directions)
+		{
+			const int dr = direction[0];
+			const int dc = direction[1];
+
+			const int count =
+				1
+				+ CountDirection(row, col, dr, dc, player)
+				+ CountDirection(row, col, -dr, -dc, player);
+
+			if (count >= 4)
+				return true;
+		}
+
+		return false;
+	}
+};
 #endif

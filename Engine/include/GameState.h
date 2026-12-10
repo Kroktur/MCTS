@@ -59,7 +59,6 @@ HasFunction(IsTerminalImpl);
 HasFunction(GetLegalMovesImpl);
 HasFunction(SimulatePlayImpl);
 HasFunction(UctBonusImpl);
-HasFunction(SimulateBiasPlayImpl);
 namespace mcts
 {
 
@@ -82,7 +81,7 @@ namespace mcts
 			return info_t::invalidPlayerId;
 		}
 
-		[[nodsicard]] info_t::ft_type GetPlayerResult(info_t::player_id_t id) const
+		[[nodiscard]] info_t::ft_type GetPlayerResult(info_t::player_id_t id) const
 		{
 			if constexpr (has_function_GetPlayerResultImpl_v<const crtp_type, info_t::ft_type, std::uint8_t>)
 				return static_cast<const crtp_type*>(this)->GetPlayerResultImpl(id);
@@ -93,13 +92,13 @@ namespace mcts
 			if  constexpr (has_function_PlayImpl_v<crtp_type, void, info_t::move_t>)
 				static_cast<crtp_type*>(this)->PlayImpl(move);
 		}
-		[[nodsicard]] bool IsTerminal() const
+		[[nodiscard]] bool IsTerminal() const
 		{
 			if constexpr (has_function_IsTerminalImpl_v<const crtp_type, bool>)
 				return static_cast<const crtp_type*>(this)->IsTerminalImpl();
 			return true;
 		}
-		[[nodsicard]] void GetLegalMoves(std::vector<info_t::move_t>& vector, KTR::Random::default_bit_gen_type& gen) const
+		void GetLegalMoves(std::vector<info_t::move_t>& vector, KTR::Random::default_bit_gen_type& gen) const
 		{
 			if constexpr (has_function_GetLegalMovesImpl_v<const crtp_type, void, std::vector<info_t::move_t>&, KTR::Random::default_bit_gen_type&>)
 				static_cast<const crtp_type*>(this)->GetLegalMovesImpl(vector, gen);
@@ -109,18 +108,13 @@ namespace mcts
 			if constexpr (has_function_SimulatePlayImpl_v<crtp_type, void, KTR::Random::default_bit_gen_type&>)
 				static_cast<crtp_type*>(this)->SimulatePlayImpl(gen);
 		}
-		info_t::ft_type UctBonus(info_t::move_t move) const
+		[[nodiscard]] info_t::ft_type UctBonus(info_t::move_t move) const
 		{
 			if constexpr (has_function_UctBonusImpl_v<const crtp_type, info_t::ft_type, info_t::move_t>)
 				return static_cast<const crtp_type*>(this)->UctBonusImpl(move);
 			return static_cast<info_t::ft_type>(0);
 		}
-		info_t::move_t SimulateBiasPlay(KTR::Random::default_bit_gen_type& gen) const
-		{
-			if constexpr (has_function_SimulateBiasPlayImpl_v<const crtp_type, info_t::move_t, KTR::Random::default_bit_gen_type&>)
-				return static_cast<const crtp_type*>(this)->SimulateBiasPlayImpl(gen);
-			return info_t::invalidMove;
-		}
+	
 	};
 
 
