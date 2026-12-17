@@ -33,6 +33,7 @@ KTR_DEFINE_HAS_FUNCTION_NAME(IsTerminalImpl);
 KTR_DEFINE_HAS_FUNCTION_NAME(GetLegalMovesImpl);
 KTR_DEFINE_HAS_FUNCTION_NAME(SimulatePlayImpl);
 KTR_DEFINE_HAS_FUNCTION_NAME(UctBonusImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(EvaluateImpl);
 
 namespace AI21::mcts
 {
@@ -87,6 +88,11 @@ namespace AI21::mcts
 			if constexpr (has_function_UctBonusImpl_v<const crtp_type, info_t::ft_type, info_t::move_t>)
 				return static_cast<const crtp_type*>(this)->UctBonusImpl(move);
 			return static_cast<info_t::ft_type>(0);
+		}
+		void Evaluate()
+		{
+			if constexpr (has_function_EvaluateImpl<crtp_type, void>)
+				 static_cast<crtp_type*>(this)->EvaluateImpl();
 		}
 	
 	};

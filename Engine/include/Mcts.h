@@ -490,6 +490,7 @@ namespace AI21::mcts
 				if (context.state.IsTerminal())
 					return;
 			}
+			context.state.EvaluateImpl();
 		}
 		void RetroPropagation(ThreadContext& context,node_id_t current)
 		{

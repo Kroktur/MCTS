@@ -62,7 +62,9 @@ namespace AI21::mcts
 		{
 			
 		}
-
+		virtual void EvaluateImpl()
+		{
+		}
 	};
 }
 
