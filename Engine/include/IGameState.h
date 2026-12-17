@@ -9,7 +9,7 @@
 namespace mcts
 {
 	template<std::uint8_t playerCount,typename crtpT> 
-	struct IGameState : GameState<crtpT>
+	struct IGameState : AI21::mcts::GameState<crtpT>
 	{
 		static constexpr std::uint8_t playerCountV = playerCount;
 		virtual ~IGameState() = default;
