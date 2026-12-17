@@ -229,86 +229,43 @@
 //	}
 //
 
-int main(int argc, char** argv)
-{
-	int human = 0;
-	std::size_t iterations =15'000, maxSim = 1'000	;
-	try
-	{
-		if (argc > 1) human = std::stoi(argv[1]);
-		if (argc > 2) iterations = std::stoul(argv[2]);
-		if (argc > 3) maxSim = std::stoul(argv[3]);
-	}
-	catch (const std::exception&)
-	{
-		std::cerr << "usage: quoridor [0|1|-1] [iterations] [maxSim]\n";
-		return 1;
-	}
-
-	Quoridor state;
-	AI21::mcts::NodeTree<Quoridor> tree(std::thread::hardware_concurrency() - 1,state, 6'900'000,KTR::Random::default_seed_gen_type()());
-	std::vector<std::uint64_t> moves;
-	std::cout << "SIZEEEE" << sizeof(tree);
-	std::cout << "Coups : e2 (pion), e3h ou e3v (mur, a1..h8), pass, q (quitter)\n"
-		<< "X (joueur 0) vise la ligne 9, O (joueur 1) vise la ligne 1.\n\n";
-	KTR::Random::default_bit_gen_type gen;
-	for (int ply = 0; !state.IsTerminal(); ++ply)
-	{
-		if (ply >= 400) { std::cout << "Limite de 400 coups : nulle.\n"; return 0; }
-		state.Print();
-		state.GetLegalMoves(moves,gen);
-		const int player = state.GetPlayerId();
-		std::uint64_t move = 0;
-
-		if (player == human)
-		{
-			std::cout << "Pion possible :";
-			for (auto m : moves)
-				if (!Quoridor::IsWallMove(m)) std::cout << ' ' << ToText(m);
-			std::cout << '\n';
-			for (;;)
-			{
-				std::cout << (player == 0 ? "X" : "O") << " > " << std::flush;
-				std::string in;
-				if (!(std::cin >> in) || in == "q") return 0;
-				const auto it = std::find_if(moves.begin(), moves.end(),
-					[&](std::uint64_t m) { return ToText(m) == in; });
-				if (it != moves.end()) { move = *it; break; }
-				std::cout << "Coup illegal.\n";
-			}
-			tree.UpdateTree(move);          // synchronise l'arbre avec le coup humain
-		}
-		else
-		{
-			using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
-
-			auto t0 = clock_type::Now();
-			static constexpr float timeS = 2.0f;
-			move = tree.PickAction(KTR::duration::seconds_type<float>(timeS), maxSim);
-			auto t1 = clock_type::Now();
-			float sec = KTR::chrono::Function::DurationCast<KTR::duration::seconds_type<float>>(t1 - t0).count();
-			if (sec - timeS >= 0.005f)
-			{
-				throw;
-				int toto = 5;
-				++toto;
-			}
-			if (std::find(moves.begin(), moves.end(), move) == moves.end())
-			{
-				std::cerr << "Erreur : le MCTS n'a pas renvoye un coup legal.\n";
-				return 1;
-			}
-			std::cout << "IA (" << (player == 0 ? "X" : "O") << ") joue " << ToText(move) << "\n\n";
-		}
-		state.Play(move);
-	}
-
-
-
-
-	state.Print();
-	std::cout << "Victoire de " << (state.Winner() == 0 ? "X" : "O") << " !\n";
-}
+//int main()
+//{
+//
+//    std::string line;
+//
+//    while (std::getline(std::cin, line))
+//    {
+//        std::istringstream stream(line);
+//
+//        std::string command;
+//        stream >> command;
+//
+//        if (command == "init")
+//        {
+//            int threads;
+//            int budget;
+//
+//            stream >> threads >> budget;
+//        }
+//        else if (command == "start")
+//        {
+//            int id;
+//            stream >> id;
+//
+//            Start(id);
+//        }
+//        else if (command == "move")
+//        {
+//            Instruction instruction = Received(stream);
+//
+//            enemyMoving(instruction);
+//        }
+//    }
+//
+//	state.Print();
+//	std::cout << "Victoire de " << (state.Winner() == 0 ? "X" : "O") << " !\n";
+//}
 
 
 
@@ -736,7 +693,7 @@ int main(int argc, char** argv)
 
 
 
-std::unique_ptr<mcts::NodeTree<QuoridorGameState>> tree;
+std::unique_ptr<AI21::mcts::NodeTree<QuoridorGameState>> tree;
 QuoridorGameState game;
 int iterations = 10000;
 
@@ -838,12 +795,8 @@ Instruction play()
         return ToInstruction(meilleur);
     }
 
-    //using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
-    //auto t0 = clock_type::Now();
     static constexpr float timeS = 1.0f;
     std::uint64_t move = tree->PickAction(KTR::duration::seconds_type<float>(timeS), 10);
-    //auto t1 = clock_type::Now();
-    //float sec = KTR::chrono::Function::DurationCast<KTR::duration::seconds_type<float>>(t1 - t0).count();
 
     game.Play(move);
     return ToInstruction(move);
@@ -853,7 +806,7 @@ Instruction play()
 void Start(int id)
 {
     game = QuoridorGameState();
-    tree = std::make_unique<mcts::NodeTree<QuoridorGameState>>(std::thread::hardware_concurrency() - 1, game, 1000000, KTR::Random::default_seed_gen_type()());
+    tree = std::make_unique<AI21::mcts::NodeTree<QuoridorGameState>>(std::thread::hardware_concurrency() - 1, game, 1000000, KTR::Random::default_seed_gen_type()());
 
     if (id == 0)
     {

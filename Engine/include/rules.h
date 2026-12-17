@@ -9,7 +9,7 @@
 
 
 
-struct QuoridorGameState : public mcts::IGameState<2, QuoridorGameState>
+struct QuoridorGameState : public AI21::mcts::IGameState<2, QuoridorGameState>
 {
 public:
 	static constexpr std::uint8_t playerCountImpl()
