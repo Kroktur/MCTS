@@ -1,6 +1,7 @@
 #pragma once
 #include <bitset>
 #include <vector>
+#include <cmath>
 #include "BFS.h"
 #include "IGameState.h"
 
@@ -25,46 +26,31 @@ public:
 	}
 	float GetPlayerResultImpl(std::uint8_t id) const
 	{
-		if (!IsTerminalImpl())
+		if (IsTerminalImpl())
 		{
-			return 0.5f;
+			if (winner() == id)
+			{
+				return 1.f;
+			}
+			return 0.f;
 		}
-		if (winner() == id)
-		{
-			return 1;
-		}
-		else
-		{
-			return 0;
-		}
+
+		std::uint8_t adv = 1 - id;
+		std::uint8_t goalMe = (id == 0) ? 8 : 0;
+		std::uint8_t goalAdv = (adv == 0) ? 8 : 0;
+
+		int dMe = distanceToGoal(m_pawn[id], goalMe, m_hWalls, m_vWalls);
+		int dOpp = distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls);
+
+		float score = static_cast<float>(dOpp - dMe);
+		score += 0.25f * (m_wallsLeft[id] - m_wallsLeft[adv]);
+		score += (m_current == id) ? 0.5f : -0.5f;
+
+		return 1.f / (1.f + std::exp(-0.3f * score));
 	}
-	void PlayImpl(std::uint64_t move) override 
+
+	void GetPawnMoves(std::vector<std::uint64_t>& v) const
 	{
-		/// le uint64 permet d'avoir tout les coups et leur position :
-		// 0 à 80 deplacement pion, 100 à 163 mur horizontal,  200 à 263 mur vertical
-		if (move >= 100 && move < 164) 
-		{
-			m_hWalls.set(move - 100); // créer les murs horizontaux position stocker entre 100 et 164
-			--m_wallsLeft[m_current];
-		}
-		else if (move >= 200 && move < 264)
-		{
-			m_vWalls.set(move - 200); // créer les murs verticaux position stocker entre 200 et 264
-			--m_wallsLeft[m_current];
-		}
-		else
-		{
-			m_pawn[m_current] = static_cast<uint8_t>(move); // aucune perte d'info 80 < 255
-		}
-
-		m_current = 1 - m_current; // changer le joueur
-
-	}
-	/// TODO : changer le getLegalMovesImpl car il est horrible!
-	void GetLegalMovesImpl(std::vector<std::uint64_t>& v, KTR::Random::default_bit_gen_type& gen) const override
-	{
-		v.clear();
-
 		uint8_t mypos = m_pawn[m_current];
 		int my_x = mypos % 9;
 		int my_y = mypos / 9;
@@ -127,7 +113,7 @@ public:
 			}
 		}
 		// haut : 
-		if (my_y > 0 && !blockedUp(my_x, my_y , m_hWalls))
+		if (my_y > 0 && !blockedUp(my_x, my_y, m_hWalls))
 		{
 			if (enemy_x == my_x && enemy_y == my_y - 1)
 			{
@@ -181,36 +167,155 @@ public:
 				v.push_back(mypos + 9);
 			}
 		}
+	}
+	void PlayImpl(std::uint64_t move) override 
+	{
+		/// le uint64 permet d'avoir tout les coups et leur position :
+		// 0 à 80 deplacement pion, 100 à 163 mur horizontal,  200 à 263 mur vertical
+		if (move >= 100 && move < 164) 
+		{
+			m_hWalls.set(move - 100); // créer les murs horizontaux position stocker entre 100 et 164
+			--m_wallsLeft[m_current];
+		}
+		else if (move >= 200 && move < 264)
+		{
+			m_vWalls.set(move - 200); // créer les murs verticaux position stocker entre 200 et 264
+			--m_wallsLeft[m_current];
+		}
+		else
+		{
+			m_pawn[m_current] = static_cast<uint8_t>(move); // aucune perte d'info 80 < 255
+		}
+
+		m_current = 1 - m_current; // changer le joueur
+
+	}
+	/// TODO : changer le getLegalMovesImpl car il est horrible!
+	void GetLegalMovesImpl(std::vector<std::uint64_t>& v, KTR::Random::default_bit_gen_type& gen) const override
+	{
+		v.clear();
+		GetPawnMoves(v);
 
 		if (m_wallsLeft[m_current] > 0)
 		{
+			std::bitset<64> cutH, cutV;
+			markPathCuts(0, cutH, cutV);
+			markPathCuts(1, cutH, cutV);
+
 			for (uint64_t i = 0; i < 64; ++i)
 			{
-				if (isLegalHorizontalWall(i))
+				// mur horizontal
+				if (fitsHorizontalWall(i))
 				{
-					v.push_back(100 + i);
+					if (!cutH.test(i))
+					{
+						v.push_back(100 + i);
+					}
+					else if (isLegalHorizontalWall(i))
+					{
+						v.push_back(100 + i);
+					}
 				}
-				if (isLegalVerticalWall(i))
+
+				// mur vertical
+				if (fitsVerticallWall(i))
 				{
-					v.push_back(200 + i);
+					if (!cutV.test(i))
+					{
+						v.push_back(200 + i);
+					}
+					else if (isLegalVerticalWall(i))
+					{
+						v.push_back(200 + i);
+					}
 				}
 			}
 		}
 
 
 	}
-	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g) override 
+	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g) override
 	{
-		std::vector<uint64_t> moves;
-		GetLegalMovesImpl(moves, g);
-		if (!moves.empty())
+		if (m_wallsLeft[m_current] > 0 && g() % 100 < 20)
 		{
-			PlayImpl(moves[g()%moves.size()]);
+			uint8_t adv = 1 - m_current;
+			uint8_t goalAdv = (adv == 0) ? 8 : 0;
+			int avant = distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls);
+
+			std::bitset<64> cutH, cutV;
+			markPathCuts(adv, cutH, cutV);
+
+			std::uint64_t candidats[128];
+			int n = 0;
+			for (uint64_t i = 0; i < 64; ++i)
+			{
+				if (cutH.test(i)) candidats[n++] = 100 + i;
+				if (cutV.test(i)) candidats[n++] = 200 + i;
+			}
+
+			for (int essai = 0; essai < 4 && n > 0; ++essai)
+			{
+				int k = static_cast<int>(g() % n);
+				std::uint64_t m = candidats[k];
+				candidats[k] = candidats[--n];
+
+				bool horizontal = (m < 200);
+				uint64_t i = horizontal ? m - 100 : m - 200;
+				bool legal = horizontal ? isLegalHorizontalWall(i) : isLegalVerticalWall(i);
+				if (!legal) continue;
+
+				std::bitset<64> h = m_hWalls, v = m_vWalls;
+				if (horizontal) h.set(i); else v.set(i);
+				int apres = distanceToGoal(m_pawn[adv], goalAdv, h, v);
+
+				if (apres > avant)
+				{
+					PlayImpl(m);
+					return;
+				}
+			}
 		}
 
+		std::vector<std::uint64_t> coups;
+		GetPawnMoves(coups);
+		if (coups.empty())
+		{
+			return;
+		}
+
+		if (g() % 100 < 10)
+		{
+			PlayImpl(coups[g() % coups.size()]);
+			return;
+		}
+
+		uint8_t goal = (m_current == 0) ? 8 : 0;
+		uint8_t dist[81];
+		distanceMap(goal, m_hWalls, m_vWalls, dist);
+
+		uint64_t meilleur = coups[0];
+		for (auto c : coups)
+		{
+			if (dist[c] < dist[meilleur])
+			{
+				meilleur = c;
+			}
+		}
+		PlayImpl(meilleur);
 	}
 
-	//float UctBonusImpl(std::uint64_t) const override {}
+	float UctBonusImpl(std::uint64_t move) const override 
+	{
+		if (move < 81)
+		{
+			int yAvant = m_pawn[m_current] / 9;
+			int yApres = static_cast<int>(move) / 9;
+			bool avance = (m_current == 0) ? (yApres > yAvant)
+				: (yApres < yAvant);
+			return avance ? 0.2f : 0.05f;
+		}
+		return 0.f;
+	}
 
 public:
 	int winner() const
@@ -225,7 +330,8 @@ public:
 		}
 		return -1;
 	}
-	bool isLegalHorizontalWall(uint64_t i) const 
+
+	bool fitsHorizontalWall(uint64_t i) const
 	{
 		if (m_hWalls.test(i)) /// si y a un mur horizontal
 		{
@@ -235,13 +341,21 @@ public:
 		{
 			return false;
 		}
-
 		int x = i % 8;
 		if (x > 0 && m_hWalls.test(i - 1)) /// on regarde si chevauchement a gauche
 		{
 			return false;
 		}
 		if (x < 7 && m_hWalls.test(i + 1)) /// on regarde si chevauchement a droite
+		{
+			return false;
+		}
+		return true;
+	}
+
+	bool isLegalHorizontalWall(uint64_t i) const 
+	{
+		if (!fitsHorizontalWall(i))
 		{
 			return false;
 		}
@@ -257,7 +371,7 @@ public:
 
 		return true;
 	}
-	bool isLegalVerticalWall(uint64_t i) const 
+	bool fitsVerticallWall(uint64_t i) const
 	{
 		if (m_vWalls.test(i))
 		{
@@ -277,6 +391,14 @@ public:
 		{
 			return false;
 		}
+		return true;
+	}
+	bool isLegalVerticalWall(uint64_t i) const 
+	{
+		if (!fitsVerticallWall(i))
+		{
+			return false;
+		}
 
 		QuoridorGameState test = *this; 
 
@@ -288,6 +410,35 @@ public:
 		}
 
 		return true;
+	}
+
+	void markPathCuts(uint8_t player, std::bitset<64>& cutH, std::bitset<64>& cutV) const
+	{
+		std::vector<uint8_t> path;
+		uint8_t goal = (player == 0) ? 8 : 0;
+		if (!hasPath(m_pawn[player], goal, m_hWalls, m_vWalls, path))
+		{
+			return;
+		}
+
+		for (size_t k = 1; k < path.size(); ++k)
+		{
+			int ax = path[k - 1] % 9, ay = path[k - 1] / 9;
+			int bx = path[k] % 9, by = path[k] / 9;
+
+			if (ax == bx)
+			{
+				int y = std::min(ay, by);
+				if (ax <= 7) cutH.set(y * 8 + ax);
+				if (ax >= 1) cutH.set(y * 8 + ax - 1);
+			}
+			else
+			{
+				int x = std::min(ax, bx);
+				if (ay <= 7) cutV.set(ay * 8 + x);
+				if (ay >= 1) cutV.set((ay - 1) * 8 + x);
+			}
+		}
 	}
 
 	bool playerPath(uint8_t player) const

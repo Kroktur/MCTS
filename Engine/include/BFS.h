@@ -6,7 +6,8 @@
 
 #include <iostream>
 #include <bitset>
-#include "rules.h"
+#include <vector>
+#include <cstdint>
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -78,7 +79,7 @@ bool hasPath(uint8_t pawnPos, uint8_t goalY, const std::bitset<64>& horizontalWa
     for (uint8_t x = 0; x < 9; ++x)
     {
         uint8_t pos = goalY * 9 + x;
-
+        parent[pos] = pos;
         visited.set(pos);
         grid[end++] = pos;
     }
@@ -119,4 +120,79 @@ bool hasPath(uint8_t pawnPos, uint8_t goalY, const std::bitset<64>& horizontalWa
     }
 
     return false;
+}
+
+void distanceMap(std::uint8_t goalY, const std::bitset<64>& h, const std::bitset<64>& v, std::uint8_t dist[81])
+{
+    std::uint8_t file[81];
+    std::uint8_t debut = 0;
+    std::uint8_t fin = 0;
+
+    for (int i = 0; i < 81; ++i)
+    {
+        dist[i] = 255;
+    }
+    for (int i = 0; i < 9; ++i)
+    {
+        std::uint8_t depart = goalY * 9 + i;
+        dist[depart] = 0;
+        file[fin++] = depart;
+    }
+
+
+    while (debut < fin)
+    {
+        std::uint8_t courant = file[debut++];
+        int x = courant % 9;
+        int y = courant / 9;
+
+        if (x < 8 && !blockedRight(x, y, v))
+        {
+            std::uint8_t voisin = courant + 1;
+            if (dist[voisin] == 255)
+            {
+                dist[voisin] = dist[courant] + 1;
+                file[fin++] = voisin;
+            }
+        }
+        if (x > 0 && !blockedLeft(x, y, v))
+        {
+            std::uint8_t voisin = courant - 1;
+            if (dist[voisin] == 255)
+            {
+                dist[voisin] = dist[courant] + 1;
+                file[fin++] = voisin;
+            }
+        }
+        if (y < 8 && !blockedDown(x, y, h))
+        {
+            std::uint8_t voisin = courant + 9;
+            if (dist[voisin] == 255)
+            {
+                dist[voisin] = dist[courant] + 1;
+                file[fin++] = voisin;
+            }
+        }
+        if (y > 0 && !blockedUp(x, y, h))
+        {
+            std::uint8_t voisin = courant - 9;
+            if (dist[voisin] == 255)
+            {
+                dist[voisin] = dist[courant] + 1;
+                file[fin++] = voisin;
+            }
+        }
+
+    }
+}
+
+int distanceToGoal(std::uint8_t pawnPos, std::uint8_t goalY, const std::bitset<64>& h, const std::bitset<64>& v)
+{
+    std::uint8_t dist[81];
+    distanceMap(goalY, h, v, dist);
+    if (dist[pawnPos] == 255)
+    {
+        return -1;
+    }
+    return dist[pawnPos];
 }
