@@ -12,10 +12,14 @@
 
 #include "KTR/Tools/KTR_Random.h"
 #include "KTR/Tools/KTR_Chrono.h"
+#include "MyAtomic.h"
+#include<thread>
 
+#include "WhileThreadLoop.h"
 //TODO Implement MCTS Solver
 //https://www.researchgate.net/publication/220962507_Monte-Carlo_Tree_Search_Solver
 
+//TODO doxygen documentation
 
 namespace mcts
 {
@@ -27,14 +31,19 @@ namespace mcts
 
 	struct Node
 	{
+		// thread safe 
 		node_id_t parent = invalidNodeId;
 	};
 	using node_t = Node;
-	
+
 	struct Child
 	{
+		// thread safe
 		std::uint32_t childCount = 0;
+		// thread semi safe
 		node_id_t firstChild = invalidNodeId;
+		// not thread safe
+		std::uint8_t flag = 0;
 	};
 	using child_t = Child;
 
@@ -43,6 +52,7 @@ namespace mcts
 
 	struct Move
 	{
+		// thread safe
 		move_id_t action = invalidMove;
 	};
 	using move_t = Move;
@@ -69,7 +79,9 @@ namespace mcts
 
 	struct Stats
 	{
+		// non thread safe
 		std::uint32_t n = 0;
+		// non thread safe
 		ft_t w = 0;
 	};
 
@@ -77,21 +89,23 @@ namespace mcts
 
 	struct Infos
 	{
+		// thread safe
 		player_id_t playerId = invalidPlayerId;
+		// non thread safe
 		std::uint8_t flags = static_cast<std::uint8_t>(StatFlags::None);
 	};
 
 	using infos_t = Infos;
 
-	template<ValidGameStateT T,ft_t CV>
+	template<ValidGameStateT T, std::size_t simCountT, ft_t CV, ft_t vlossT >
 	struct NodeTree;
 
-	template<ValidGameStateT T, ft_t CV>
+	template<ValidGameStateT T, std::size_t simCountT, ft_t CV, ft_t vlossT >
 	struct Area
 	{
 		using game_state_t = T;
 		static constexpr player_id_t playerCount = game_state_t::GetPlayerCount();
-		friend struct NodeTree<T,CV>;
+		friend struct NodeTree<T,simCountT,CV,vlossT>;
 		Area() = default;
 		Area(const Area&) = default;
 		Area(Area&&) noexcept = default;
@@ -114,11 +128,32 @@ namespace mcts
 				this->ResizeVec(stats.capacity());
 			}
 		}
+		// NON SAFE
 		void Allocate(std::size_t count)
 		{
 			assert(CanAllocate(count) && "size is full");
 			size += count;
 		}
+
+		bool SafeTryAllocate(std::size_t count,std::size_t& oldLast)
+		{
+			VolatileAddr<std::size_t> sizeAddr(&size);
+			std::size_t expected = sizeAddr.Load();
+			for (;;)
+			{
+				if (expected > parents.size() || (parents.size() - expected) < count)
+					return false;
+
+				std::size_t result = sizeAddr.CompareExchange(expected + count, expected);
+				if ( result == expected)
+				{
+					oldLast = expected;
+					return true;
+				}
+				expected = result;
+			}
+		}
+
 		[[nodiscard]] bool CanAllocate(std::size_t count) const 
 		{
 			return (parents.size() - size) >= count;
@@ -176,18 +211,29 @@ namespace mcts
 		std::size_t size = 0; 
 	};
 
+	 
 
-	template<ValidGameStateT T,ft_t CV = std::numbers::sqrt2_v<ft_t>>
+	template<ValidGameStateT T,std::size_t simCountT = 100,ft_t CV = std::numbers::sqrt2_v<ft_t>,ft_t vlossT = static_cast<ft_t>(1.0)>
 	struct NodeTree
 	{
 		using game_state_t = T;
 		static constexpr ft_t C = CV;
-
-		using Area_t = Area <game_state_t,C> ;
+		static constexpr ft_t vLoss = vlossT;
+		static constexpr std::size_t maxSim = simCountT;
+		using Area_t = Area <game_state_t,maxSim,C,vLoss> ;
 		static constexpr player_id_t playerCount = game_state_t::GetPlayerCount();
 		static constexpr node_id_t root = static_cast<node_id_t>(0);
+
+		struct ThreadContext
+		{
+			game_state_t state;                         
+			KTR::Random::default_bit_gen_type gen;      
+			std::vector<move_id_t> moves;              
+			std::array<ft_t, playerCount> res{};
+			ThreadContext(const game_state_t& s, auto seed) : state(s), gen(seed) {}
+		};
 	public:
-		NodeTree(const game_state_t& startState,std::size_t maxSize,KTR::Random::default_value_type seed = KTR::Random::default_seed_gen_type()()) : m_gen(seed)
+		NodeTree(std::size_t threadCount,const game_state_t& startState,std::size_t maxSize,KTR::Random::default_value_type seed = KTR::Random::default_seed_gen_type()()) : m_context(startState,seed) , m_threadCount(threadCount)
 		{
 			
 			m_areas[0] = Area_t(maxSize);
@@ -201,53 +247,24 @@ namespace mcts
 			m_current->actions[root].action = invalidMove;
 			m_current->infos[root].playerId = startState.GetPlayerId();
 
-			m_rootGameState = m_copyRootGameState = startState;
+			m_copyRootGameState = startState;
+			m_pool = std::make_unique<WhileThreadPool<TypeContainer<ThreadContext>,NodeTree::ExecuteLoop>>(m_threadCount, static_cast<void*>(this),m_context);
 		}
 		NodeTree(const NodeTree& other) = delete;
 		NodeTree& operator=(const NodeTree&) = delete;
-		NodeTree(NodeTree&& other) noexcept
-		{
-			bool first = false;
-			if (other.m_current == &other.m_areas[0])
-				first = true;
-			m_gen = std::move(other.m_gen);
-			m_areas = std::move(other.m_areas);
-			m_moves = std::move(other.m_moves);
-			m_rootGameState = std::move(other.m_rootGameState);
-			m_copyRootGameState = std::move(other.m_copyRootGameState);
-			m_current = &m_areas[first == true ? 0 : 1];
-			m_other = &m_areas[first == true ? 1 : 0];
-			other.m_current = nullptr;
-			other.m_other = nullptr;
-		}
+		NodeTree(NodeTree&& other) noexcept = delete;
 		~NodeTree() = default;
 
-		NodeTree& operator=(NodeTree&& other) noexcept
-		{
-			if (&other == this)
-				return *this;
-
-			bool first = false;
-			if (other.m_current == &other.m_areas[0])
-				first = true;
-			m_gen = std::move(other.m_gen);
-			m_areas = std::move(other.m_areas);
-			m_moves = std::move(other.m_moves);
-			m_rootGameState = std::move(other.m_rootGameState);
-			m_copyRootGameState = std::move(other.m_copyRootGameState);
-			m_current = &m_areas[first == true ? 0 : 1];
-			m_other = &m_areas[first == true ? 1 : 0];
-			other.m_current = nullptr;
-			other.m_other = nullptr;
-			return *this;
-		}
+		NodeTree& operator=(NodeTree&& other) noexcept = delete;
 	public:
 		void UpdateTree(move_id_t move)
 		{
+
+			m_pool->Pause();
 			auto& children = m_current->children[static_cast<std::size_t>(root)];
 			node_id_t child = children.firstChild;
 			node_id_t it = invalidNodeId;
-			for (std::size_t i = 0; i < children.childCount ; ++i, ++child)
+			for (std::size_t i = 0; i < static_cast<std::size_t>(children.childCount) ; ++i, ++child)
 			{
 				if (m_current->actions[static_cast<std::size_t>(child)].action != move)
 					continue;
@@ -255,49 +272,51 @@ namespace mcts
 				break;
 			}
 			SwapTree(it, move);
+			m_pool->Resume();
 		}
 		using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
+
+
+
+		static void ExecuteLoop(void* mctsPtr,ThreadContext& context)
+		{
+			static constexpr std::size_t sampling = 16;
+			NodeTree* ptr = static_cast<NodeTree*>(mctsPtr);
+
+			for (std::size_t i = 0; i < sampling; ++i)
+			{
+				context.state = ptr->m_copyRootGameState;
+				node_id_t node = ptr->Select(context, root);
+				if (node == invalidNodeId)
+					continue;
+
+				if (ptr->Expand(node))
+					ptr->Simulate(context, node, maxSim);
+
+				for (player_id_t j = 0; j < static_cast<std::size_t>(playerCount); ++j)
+					context.res[static_cast<std::size_t>(j)] = context.state.GetPlayerResult(j);
+				ptr->RetroPropagation(context, node);
+			}
+		}
+
+
 		template<KTR::duration::ValidDurationType durT>
 		move_id_t PickAction(durT duration, std::size_t maxSim)
 		{
-			static constexpr std::size_t sampling = 32;
-			auto t0 = clock_type::Now();
-			for (std::size_t i = 0; i < sampling; ++i)
-			{
-				m_rootGameState = m_copyRootGameState;
-				node_id_t node = Select(root);
-				if (node == invalidNodeId)
-					continue;
-				if (Expand(node))
-					Simulate(node, maxSim);
-				RetroPropagation(node);
-			}
-			auto t1 = clock_type::Now();
-			auto delta = t1 - t0;
-			duration -= delta;
+			static constexpr auto margin = KTR::duration::milli_seconds_type<>(200); 
+			assert(duration > margin && "no time for pick an action");
 
-			while (duration > delta)
-			{
-				t0 = clock_type::Now();
-				for (std::size_t i = 0; i < sampling; ++i)
-				{
-					m_rootGameState = m_copyRootGameState;
-					node_id_t node = Select(root);
-					if (node == invalidNodeId)
-						continue;
-					if (Expand(node))
-						Simulate(node, maxSim);
-					RetroPropagation(node);
-				}
-				t1 = clock_type::Now();
-				duration -= (t1 - t0);
-			}
+			const auto deadline = duration - margin;
+			
+			std::this_thread::sleep_for(KTR::chrono::Function::DurationCast<KTR::duration::milli_seconds_type<>>(deadline));
 
+			m_pool->Pause();
 			node_id_t result = Best(root);
 			if (result == root)
 				return invalidMove;
 			move_id_t moveR = m_current->actions[result].action;
 			SwapTree(result, moveR);
+			m_pool->Resume();
 			return moveR;
 		}
 
@@ -310,7 +329,7 @@ namespace mcts
 			node_id_t startChild = children.firstChild;
 			std::uint32_t bestN = 0;
 
-			for (std::size_t i = 0 ; i < children.childCount ; ++i,++startChild)
+			for (std::size_t i = 0 ; i < static_cast<std::size_t>(children.childCount) ; ++i,++startChild)
 			{
 				auto& cStat = m_current->stats[static_cast<std::size_t>(startChild)];
 
@@ -329,7 +348,6 @@ namespace mcts
 		{
 
 			m_copyRootGameState.Play(move);
-			m_rootGameState = m_copyRootGameState;
 			m_other->template Clear<false>();
 			assert(m_other->CanAllocate(m_current->Size()) && "allocation error size not compatible");
 
@@ -346,7 +364,7 @@ namespace mcts
 				m_current->infos[static_cast<std::size_t>(root)] = m_other->infos[static_cast<std::size_t>(newRoot)];
 			}
 			
-			m_current->infos[static_cast<std::size_t>(root)].playerId = m_rootGameState.GetPlayerId();
+			m_current->infos[static_cast<std::size_t>(root)].playerId = m_copyRootGameState.GetPlayerId();
 
 			if (newRoot == invalidNodeId)
 				return;
@@ -379,23 +397,41 @@ namespace mcts
 				}
 			}
 		} 
-		[[nodiscard]] node_id_t Select(node_id_t current)
+
+		[[nodiscard]] node_id_t Select(ThreadContext& context,node_id_t current)
 		{
 			for (;;)
 			{
-				if (m_current->stats[static_cast<std::size_t>(current)].n == 0 && m_current->parents[static_cast<std::size_t>(current)].parent != invalidNodeId)
-					return current;
+				
 
 				if (current != root)
-					m_rootGameState.Play(m_current->actions[static_cast<std::size_t>(current)].action);
+					context.state.Play(m_current->actions[static_cast<std::size_t>(current)].action);
 
-				if (m_current->infos[static_cast<std::size_t>(current)].flags
-					& (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag)))
+				VolatileAddr<std::uint32_t> nAddr(&m_current->stats[static_cast<std::size_t>(current)].n);
+				VolatileAddr<std::uint8_t> flagAddr(&m_current->infos[static_cast<std::size_t>(current)].flags);
+				std::uint32_t r = nAddr.FetchAdd(1);
+
+				if (current != root)
+				{
+					VolatileAddr<ft_t> wAddr(&m_current->stats[static_cast<std::size_t>(current)].w);
+					wAddr.FetchSub(vLoss);
+				}
+
+				if (r == 0 && current != root)
+				{
+					if (context.state.IsTerminal())
+						flagAddr.FetchOr(static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag));
+					return current;
+				}
+
+				if (flagAddr.Load() & (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag)))
 					return current;
 
-				if (m_current->children[static_cast<std::size_t>(current)].firstChild == invalidNodeId)
+				//TODO not safe
+				VolatileAddr<node_id_t> fChildAddr(&m_current->children[static_cast<std::size_t>(current)].firstChild);
+				if (fChildAddr.Load() == invalidNodeId)
 				{
-					if (!TryExpandChild(current))
+					if (!NodeTree::TryExpandChild(context,current))
 					{
 						return current;
 					}
@@ -405,23 +441,28 @@ namespace mcts
 				auto& stat = m_current->stats[static_cast<std::size_t>(current)];
 				node_id_t id = invalidNodeId;
 
-				ft_t log = std::log(static_cast<ft_t>(stat.n));
+				ft_t log = std::log(static_cast<ft_t>(r + 1));
 				ft_t res = std::numeric_limits<ft_t>::lowest();
-				node_id_t curChild = children.firstChild;
-
-				for (std::uint32_t i = 0; i < children.childCount; ++i, ++curChild)
+				node_id_t curChild = fChildAddr.Load();
+				std::size_t count = children.childCount;
+				for (std::uint32_t i = 0; i < count; ++i, ++curChild)
 				{
 					auto& cStat = m_current->stats[static_cast<std::size_t>(curChild)];
+					VolatileAddr<std::uint32_t> nCAddr(&cStat.n);
+					VolatileAddr<ft_t> wCAddr(&cStat.w);
 
-					if (cStat.n == 0)
-						return curChild;
+					if (nCAddr.Load() == 0)
+					{
+						id = curChild;
+						break;
+					}
 
-					ft_t nInv = static_cast<ft_t>(1) / static_cast<ft_t>(cStat.n);
-					ft_t exploitation = cStat.w * nInv;
+					ft_t nInv = static_cast<ft_t>(1) / static_cast<ft_t>(nCAddr.Load());
+					ft_t exploitation = wCAddr.Load() * nInv;
 					ft_t exploration = std::sqrt(log * nInv);
 					ft_t uct = exploitation + C * exploration;
 
-					uct += m_rootGameState.UctBonus(m_current->actions[static_cast<std::size_t>(curChild)].action) * nInv;
+					uct += context.state.UctBonus(m_current->actions[static_cast<std::size_t>(curChild)].action) * nInv;
 
 					if (uct <= res)
 						continue;
@@ -436,97 +477,108 @@ namespace mcts
 			}
 			return current;
 		}
-		[[nodiscard]] bool Expand(node_id_t current)
+		[[nodiscard]] bool Expand(node_id_t current) const 
 		{
 			if (current == root)
 				return false;
 
-			auto& infos = m_current->infos[static_cast<std::size_t>(current)];
-
-			if (m_current->stats[static_cast<std::size_t>(current)].n != 0)
-			{
-				if (infos.flags & (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag)))
-					return false;
-				return true;
-			}
-			m_rootGameState.Play(m_current->actions[static_cast<std::size_t>(current)].action);
-			infos.playerId = m_rootGameState.GetPlayerId();
-
-			if (!m_rootGameState.IsTerminal())
-				return true;
-				
-			infos.flags |= static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag);
-
-			return false;
+			VolatileAddr<std::uint8_t> flagAddr(&m_current->infos[static_cast<std::size_t>(current)].flags);
+			std::uint8_t mask = (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag));
+			if (flagAddr.Load() & mask)
+				return false;
+			return true;
 		}
-		void Simulate(node_id_t current, std::size_t maxSim)
+		void Simulate(ThreadContext& context,node_id_t current, std::size_t maxSim)
 		{
 			if (current == root)
 				return;
 
 			for (std::size_t i = 0; i < maxSim; ++i)
 			{
-				m_rootGameState.SimulatePlay(m_gen);
-				if (m_rootGameState.IsTerminal())
+				context.state.SimulatePlay(context.gen);
+				if (context.state.IsTerminal())
 					return;
 			}
 		}
-		void RetroPropagation(node_id_t current)
+		void RetroPropagation(ThreadContext& context,node_id_t current)
 		{
 			if (current == invalidNodeId ||current == root)
 				return;
 
-			std::array<ft_t, playerCount> res;
-			for (player_id_t i = 0; i < playerCount; ++i)
-				res[static_cast<std::size_t>(i)] = m_rootGameState.GetPlayerResult(i);
 
 			while (current != invalidNodeId)
 			{
 				node_id_t parent = m_current->parents[static_cast<std::size_t>(current)].parent;
 				auto& stat = m_current->stats[static_cast<std::size_t>(current)];
-				++stat.n;
 				if (parent != invalidNodeId)
 				{
-					player_id_t player = m_current->infos[static_cast<std::size_t>(parent)].playerId;
+					player_id_t player = m_current->infos[static_cast<std::size_t>(current)].playerId;
 					assert(player < playerCount);
-					stat.w += res[static_cast<std::size_t>(player)];
+
+					VolatileAddr<ft_t> wAddr(&stat.w);
+					wAddr.FetchAdd(context.res[static_cast<std::size_t>(player)] +vLoss);
 				}
 				current = parent;
 			}
 		}
-		[[nodiscrad]] bool TryExpandChild(node_id_t parent)
-		{
-			m_rootGameState.GetLegalMoves(m_moves,m_gen);
 
-			if (!m_current->CanAllocate(m_moves.size()) || m_moves.empty())
+		 
+		[[nodiscard]] bool TryExpandChild(ThreadContext& context,node_id_t parent)
+		{
+			VolatileAddr<std::uint8_t> eAddr(&m_current->children[parent].flag);
+			std::uint8_t result = eAddr.CompareExchange(1, 0);
+			if (result != 0)
 				return false;
 
-			std::size_t last = m_current->Size();
-			m_current->Allocate(m_moves.size());
+			context.state.GetLegalMoves(context.moves,context.gen);
 
+			if (context.moves.empty())
+			{
+				VolatileAddr<std::uint8_t> f(&m_current->infos[static_cast<std::size_t>(parent)].flags);
+				std::uint8_t mask = static_cast<std::uint8_t>(StatFlags::TerminalFlag)| static_cast<std::uint8_t>(StatFlags::SolvedFlag);
+				f.FetchOr(mask);
+				return false;
+			}
+
+			std::size_t last;
+			if (!m_current->SafeTryAllocate(context.moves.size(), last))
+				return false;
+
+			node_id_t firstChildId = static_cast<node_id_t>(last);
 			auto& children = m_current->children[static_cast<std::size_t>(parent)];
-			children.firstChild = static_cast<node_id_t>(last);
-			children.childCount = static_cast<std::uint32_t>(m_moves.size());
+
 			
-			for (std::size_t i = 0 ; i < m_moves.size() ; ++i,++last)
+			std::uint32_t mover = context.state.GetPlayerId();
+			for (std::size_t i = 0 ; i < context.moves.size() ; ++i,++last)
 			{
 				m_current->ClearNode(static_cast<node_id_t>(last));
 				m_current->parents[last].parent = parent;
-				m_current->actions[last].action = m_moves[i];
+				m_current->actions[last].action = context.moves[i];
+				m_current->infos[last].playerId = mover;
 			}
+
+			VolatileAddr<node_id_t> fChildAddr(&children.firstChild);
+			fChildAddr.Store(firstChildId);
+			children.childCount = static_cast<std::uint32_t>(context.moves.size());
+
 			return true;
 		}
 	private:
 		std::array<Area_t, 2> m_areas;
-		game_state_t m_rootGameState;
+		ThreadContext m_context;
 		game_state_t m_copyRootGameState;
 		Area_t* m_current = nullptr;
 		Area_t* m_other = nullptr;
-		KTR::Random::default_bit_gen_type m_gen;
-		std::vector<move_id_t> m_moves;
+		std::size_t m_threadCount;
+		std::unique_ptr<WhileThreadPool<TypeContainer<ThreadContext>, NodeTree::ExecuteLoop>> m_pool;
 	};
 
 
 
 }
+
+
+
+
+
 #endif

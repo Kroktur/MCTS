@@ -41,7 +41,7 @@ int main(int argc, char** argv)
 	}
 
 	Quoridor state;
-	mcts::NodeTree<Quoridor> tree(state, 6'900'000,KTR::Random::default_seed_gen_type()());
+	mcts::NodeTree<Quoridor> tree(std::thread::hardware_concurrency() - 1,state, 6'900'000,KTR::Random::default_seed_gen_type()());
 	std::vector<std::uint64_t> moves;
 	std::cout << "SIZEEEE" << sizeof(tree);
 	std::cout << "Coups : e2 (pion), e3h ou e3v (mur, a1..h8), pass, q (quitter)\n"
@@ -78,11 +78,16 @@ int main(int argc, char** argv)
 			using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
 
 			auto t0 = clock_type::Now();
-			static constexpr float timeS = 1.0f;
+			static constexpr float timeS = 2.0f;
 			move = tree.PickAction(KTR::duration::seconds_type<float>(timeS), maxSim);
 			auto t1 = clock_type::Now();
 			float sec = KTR::chrono::Function::DurationCast<KTR::duration::seconds_type<float>>(t1 - t0).count();
-			assert(sec - timeS < 0.005f);
+			if (sec - timeS >= 0.005f)
+			{
+				throw;
+				int toto = 5;
+				++toto;
+			}
 			if (std::find(moves.begin(), moves.end(), move) == moves.end())
 			{
 				std::cerr << "Erreur : le MCTS n'a pas renvoye un coup legal.\n";
