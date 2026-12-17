@@ -8,9 +8,10 @@
 #include <type_traits>
 #include <vector>
 #include <KTR/Tools/KTR_Random.h>
+#include <KTR/Meta/KTR_MetaTools.h>
 
 //Don't ask yourself why, I'm just crazy.
-namespace mcts
+namespace AI21::mcts
 {
 	struct GameStateInfo
 	{
@@ -23,45 +24,18 @@ namespace mcts
 
 	};
 }
-#define HasFunction(name) \
-template<typename T,typename Rt,typename ...ArgsT> \
-concept has_function_##name = requires(T t, ArgsT...args) \
-{ \
-	{ t.name(args...) } -> std::same_as<Rt>; \
-}; \
-template<typename ,typename ,typename ...> \
-struct has_function_##name##_trait : std::false_type{}; \
-template<typename T,typename Rt,typename ...ArgsT> requires(has_function_##name<T,Rt,ArgsT...>) \
-struct has_function_##name##_trait<T,Rt,ArgsT...> : std::true_type{}; \
-template<typename T,typename Rt,typename ...ArgsT> \
-static constexpr bool has_function_##name##_v = has_function_##name##_trait<T,Rt,ArgsT...>::value;
 
-#define HasFunctionStatic(name) \
-template<typename T,typename Rt,typename ...ArgsT> \
-concept has_function_static_##name = requires(T t, ArgsT...args) \
-{ \
-	{ T::name(args...) } -> std::same_as<Rt>; \
-}; \
-template<typename ,typename ,typename ...> \
-struct has_function_static_##name##_trait : std::false_type{}; \
-template<typename T,typename Rt,typename ...ArgsT> requires(has_function_static_##name<T,Rt,ArgsT...>) \
-struct has_function_static_##name##_trait<T,Rt,ArgsT...> : std::true_type{}; \
-template<typename T,typename Rt,typename ...ArgsT> \
-static constexpr bool has_function_static_##name##_v = has_function_static_##name##_trait<T,Rt,ArgsT...>::value;
+KTR_DEFINE_HAS_FUNCTION_NAME(GetPlayerIdImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(GetPlayerResultImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(PlayImpl);
+KTR_DEFINE_HAS_FUNCTION_STATIC_NAME(playerCountImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(IsTerminalImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(GetLegalMovesImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(SimulatePlayImpl);
+KTR_DEFINE_HAS_FUNCTION_NAME(UctBonusImpl);
 
-
-
-HasFunction(GetPlayerIdImpl);
-HasFunction(GetPlayerResultImpl);
-HasFunction(PlayImpl);
-HasFunctionStatic(playerCountImpl);
-HasFunction(IsTerminalImpl);
-HasFunction(GetLegalMovesImpl);
-HasFunction(SimulatePlayImpl);
-HasFunction(UctBonusImpl);
-namespace mcts
+namespace AI21::mcts
 {
-
 	template<typename crtpT>
 	struct GameState
 	{

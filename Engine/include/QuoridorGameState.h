@@ -32,7 +32,7 @@
 
 
 
-struct Quoridor : public mcts::GameState<Quoridor>
+struct Quoridor : public AI21::mcts::GameState<Quoridor>
 {
 public:
 	Quoridor() = default;
@@ -346,10 +346,10 @@ static_assert(sizeof(Quoridor) == 24);
 
 
 
-class TicTacToeGameState final : public mcts::GameState<TicTacToeGameState>
+class TicTacToeGameState final : public AI21::mcts::GameState<TicTacToeGameState>
 {
 public:
-	using info_t = mcts::GameStateInfo;
+	using info_t = AI21::mcts::GameStateInfo;
 	using move_t = info_t::move_t;
 	using player_id_t = info_t::player_id_t;
 	using random_t = KTR::Random::default_bit_gen_type;
@@ -502,10 +502,10 @@ private:
 
 
 class ConnectFourGameState final
-	: public mcts::GameState<ConnectFourGameState>
+	: public AI21::mcts::GameState<ConnectFourGameState>
 {
 public:
-	using info_t = mcts::GameStateInfo;
+	using info_t = AI21::mcts::GameStateInfo;
 	using move_t = info_t::move_t;
 	using player_id_t = info_t::player_id_t;
 	using random_t = KTR::Random::default_bit_gen_type;

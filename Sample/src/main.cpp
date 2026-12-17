@@ -41,7 +41,7 @@ int main(int argc, char** argv)
 	}
 
 	Quoridor state;
-	mcts::NodeTree<Quoridor> tree(std::thread::hardware_concurrency() - 1,state, 6'900'000,KTR::Random::default_seed_gen_type()());
+	AI21::mcts::NodeTree<Quoridor> tree(std::thread::hardware_concurrency() - 1,state, 6'900'000,KTR::Random::default_seed_gen_type()());
 	std::vector<std::uint64_t> moves;
 	std::cout << "SIZEEEE" << sizeof(tree);
 	std::cout << "Coups : e2 (pion), e3h ou e3v (mur, a1..h8), pass, q (quitter)\n"
