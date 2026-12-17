@@ -23,7 +23,7 @@ public:
 	}
 	bool IsTerminalImpl() const override
 	{
-		return winner() != -1 || m_simSteps >= 10;
+		return winner() != -1;
 	}
 	float GetPlayerResultImpl(std::uint8_t id) const
 	{
@@ -236,85 +236,79 @@ public:
 
 	}
 	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g) override
-	{
-		++m_simSteps;
-		uint8_t moi = m_current;
-		uint8_t adv = 1 - moi;
-		uint8_t goalMoi = (moi == 0) ? 8 : 0;
-		uint8_t goalAdv = (adv == 0) ? 8 : 0;
+{
+    uint8_t moi = m_current;
+    uint8_t adv = 1 - moi;
+    uint8_t goalMoi = (moi == 0) ? 8 : 0;
+    uint8_t goalAdv = (adv == 0) ? 8 : 0;
 
-		// distances des deux joueurs (calculées une fois, réutilisées plus bas)
-		uint8_t distMoi[81];
-		distanceMap(goalMoi, m_hWalls, m_vWalls, distMoi);
-		int dMoi = distMoi[m_pawn[moi]];
-		int dAdv = (m_wallsLeft[moi] > 0) ? distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls) : 0;
+    uint8_t distMoi[81];
+    distanceMap(goalMoi, m_hWalls, m_vWalls, distMoi);
+    int dMoi = distMoi[m_pawn[moi]];
+    int dAdv = (m_wallsLeft[moi] > 0) ? distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls) : 0;
 
-		// en tête (ou à égalité, puisque c'est à moi de jouer) : je garde mes murs
-		// en retard : je pose des murs plus souvent
-		int chanceMur = (dMoi <= dAdv) ? 5 : 40;
+    int chanceMur = (dMoi <= dAdv) ? 5 : 40;
 
-		if (m_wallsLeft[moi] > 0 && static_cast<int>(g() % 100) < chanceMur)
-		{
-			std::bitset<64> cutH, cutV;
-			markPathCuts(adv, cutH, cutV);
+    if (m_wallsLeft[moi] > 0 && static_cast<int>(g() % 100) < chanceMur)
+    {
+        std::bitset<64> cutH, cutV;
+        markPathCuts(adv, cutH, cutV);
 
-			std::uint64_t candidats[128];
-			int n = 0;
-			for (uint64_t i = 0; i < 64; ++i)
-			{
-				if (cutH.test(i)) candidats[n++] = 100 + i;
-				if (cutV.test(i)) candidats[n++] = 200 + i;
-			}
+        std::uint64_t candidats[128];
+        int n = 0;
+        for (uint64_t i = 0; i < 64; ++i)
+        {
+            if (cutH.test(i)) candidats[n++] = 100 + i;
+            if (cutV.test(i)) candidats[n++] = 200 + i;
+        }
 
-			for (int essai = 0; essai < 4 && n > 0; ++essai)
-			{
-				int k = static_cast<int>(g() % n);
-				std::uint64_t m = candidats[k];
-				candidats[k] = candidats[--n];
+        for (int essai = 0; essai < 4 && n > 0; ++essai)
+        {
+            int k = static_cast<int>(g() % n);
+            std::uint64_t m = candidats[k];
+            candidats[k] = candidats[--n];
 
-				bool horizontal = (m < 200);
-				uint64_t i = horizontal ? m - 100 : m - 200;
-				bool rentre = horizontal ? fitsHorizontalWall(i) : fitsVerticallWall(i);
-				if (!rentre) continue;
+            bool horizontal = (m < 200);
+            uint64_t i = horizontal ? m - 100 : m - 200;
+            bool rentre = horizontal ? fitsHorizontalWall(i) : fitsVerticallWall(i);
+            if (!rentre) continue;
 
-				std::bitset<64> h = m_hWalls, v = m_vWalls;
-				if (horizontal) h.set(i); else v.set(i);
+            std::bitset<64> h = m_hWalls, v = m_vWalls;
+            if (horizontal) h.set(i); else v.set(i);
 
-				// le mur doit rallonger le chemin adverse (-1 = adversaire enfermé : interdit)
-				int apres = distanceToGoal(m_pawn[adv], goalAdv, h, v);
-				if (apres <= dAdv) continue;
+            int apres = distanceToGoal(m_pawn[adv], goalAdv, h, v);
+            if (apres <= dAdv) continue;
 
-				// et ne pas m'enfermer moi-même
-				if (distanceToGoal(m_pawn[moi], goalMoi, h, v) < 0) continue;
+            if (distanceToGoal(m_pawn[moi], goalMoi, h, v) < 0) continue;
 
-				PlayImpl(m);
-				return;
-			}
-		}
+            PlayImpl(m);
+            return;
+        }
+    }
 
-		std::vector<std::uint64_t> coups;
-		GetPawnMoves(coups);
-		if (coups.empty())
-		{
-			return;
-		}
+    std::vector<std::uint64_t> coups;
+    GetPawnMoves(coups);
+    if (coups.empty())
+    {
+        return;
+    }
 
-		if (g() % 100 < 10)
-		{
-			PlayImpl(coups[g() % coups.size()]);
-			return;
-		}
+    if (g() % 100 < 10)
+    {
+        PlayImpl(coups[g() % coups.size()]);
+        return;
+    }
 
-		uint64_t meilleur = coups[0];
-		for (auto c : coups)
-		{
-			if (distMoi[c] < distMoi[meilleur])
-			{
-				meilleur = c;
-			}
-		}
-		PlayImpl(meilleur);
-	}
+    uint64_t meilleur = coups[0];
+    for (auto c : coups)
+    {
+        if (distMoi[c] < distMoi[meilleur])
+        {
+            meilleur = c;
+        }
+    }
+    PlayImpl(meilleur);
+}
 
 	float UctBonusImpl(std::uint64_t move) const override 
 	{
@@ -472,7 +466,6 @@ public:
 	uint8_t m_pawn[2] = { 4, 76 };
 	uint8_t m_wallsLeft[2] = { 10, 10 };
 	uint8_t m_current = 0;
-	uint8_t m_simSteps = 0;
 
 
 	std::bitset<64> m_hWalls;
