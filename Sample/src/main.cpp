@@ -691,12 +691,10 @@
 #include "rules.h"
 #include "Mcts.h"
 
-
+#include<memory>
 
 std::unique_ptr<AI21::mcts::NodeTree<QuoridorGameState>> tree;
-QuoridorGameState game;
-int iterations = 10000;
-
+static constexpr long long MARGIN = 30;
 struct Instruction
 {
     char c;
@@ -754,63 +752,21 @@ Instruction ToInstruction(std::uint64_t move)
 }
 
 
-Instruction play()
+Instruction play(KTR::duration::milli_seconds_type<> duration)
 {
-    std::vector<std::uint64_t> moves;
-
-    KTR::Random::default_bit_gen_type gen;
-
-    game.GetLegalMoves(moves, gen);
-
-    if (moves.empty())
-    {
-        return { 'P', 4, 4 };
-    }
-    uint8_t moi = game.m_current;
-    uint8_t adv = 1 - moi;
-    uint8_t goalMoi = (moi == 0) ? 8 : 0;
-    uint8_t goalAdv = (adv == 0) ? 8 : 0;
-    int dMoi = distanceToGoal(game.m_pawn[moi], goalMoi, game.m_hWalls, game.m_vWalls);
-    int dAdv = distanceToGoal(game.m_pawn[adv], goalAdv, game.m_hWalls, game.m_vWalls);
-
-    std::vector<std::uint64_t> pions;
-    game.GetPawnMoves(pions);
-
-    if (game.m_wallsLeft[adv] == 0 && (dMoi <= dAdv || game.m_wallsLeft[moi] == 0) && !pions.empty())
-    {
-        uint8_t dist[81];
-        distanceMap(goalMoi, game.m_hWalls, game.m_vWalls, dist);
-
-        std::uint64_t meilleur = pions[0];
-        for (auto c : pions)
-        {
-            if (dist[c] < dist[meilleur])
-            {
-                meilleur = c;
-            }
-        }
-
-        game.Play(meilleur);
-        tree->UpdateTree(meilleur);
-        return ToInstruction(meilleur);
-    }
-
-    static constexpr float timeS = 1.0f;
-    std::uint64_t move = tree->PickAction(KTR::duration::seconds_type<float>(timeS), 10);
-
-    game.Play(move);
+    std::uint64_t move = tree->PickAction(duration, KTR::duration::milli_seconds_type<>(MARGIN));
     return ToInstruction(move);
 }
 
 
-void Start(int id)
+void Start(int id,int thread,int budget)
 {
-    game = QuoridorGameState();
-    tree = std::make_unique<AI21::mcts::NodeTree<QuoridorGameState>>(std::thread::hardware_concurrency() - 1, game, 1000000, KTR::Random::default_seed_gen_type()());
-
+    tree = std::make_unique<AI21::mcts::NodeTree<QuoridorGameState>>(thread /*== 1 ? 1 : thread - 1*/, QuoridorGameState{}, 1000000, KTR::Random::default_seed_gen_type()());
     if (id == 0)
     {
-        Send(play());
+        KTR::duration::milli_seconds_type<> tPoint = KTR::duration::milli_seconds_type<>(static_cast<KTR::duration::milli_seconds_type<>::rep>(budget));
+
+        Send(play(tPoint));
     }
 }
 
@@ -834,7 +790,7 @@ std::uint64_t ToGameMove(const Instruction& i)
     return 0;
 }
 
-void enemyMoving(const Instruction& instruction)
+void enemyMoving(const Instruction& instruction,int budget)
 {
     if (instruction.c == 'H' || instruction.c == 'V')
     {
@@ -853,11 +809,9 @@ void enemyMoving(const Instruction& instruction)
 
     std::uint64_t move =
         ToGameMove(instruction);
-
-    game.Play(move);
-    tree->UpdateTree(move);
-
-    Send(play());
+    auto t2 = tree->UpdateTree<KTR::duration::milli_seconds_type<>>(move);
+    KTR::duration::milli_seconds_type<> tPoint = KTR::duration::milli_seconds_type<>(static_cast<KTR::duration::milli_seconds_type<>::rep>(budget));
+    Send(play(tPoint - t2));
 }
 
 
@@ -865,6 +819,8 @@ int main()
 {
 
     std::string line;
+    int threads = 1;
+    int budget = 1000;
 
     while (std::getline(std::cin, line))
     {
@@ -872,12 +828,9 @@ int main()
 
         std::string command;
         stream >> command;
-
+       
         if (command == "init")
         {
-            int threads;
-            int budget;
-
             stream >> threads >> budget;
         }
         else if (command == "start")
@@ -885,14 +838,16 @@ int main()
             int id;
             stream >> id;
 
-            Start(id);
+            Start(id, threads,budget);
         }
         else if (command == "move")
         {
             Instruction instruction = Received(stream);
 
-            enemyMoving(instruction);
+            enemyMoving(instruction,budget);
         }
+        if (command == "exit")
+            break;
     }
 
     return 0;

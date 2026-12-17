@@ -250,9 +250,11 @@ namespace AI21::mcts
 		NodeTree& operator=(const NodeTree&) = delete;
 		NodeTree& operator=(NodeTree&& other) noexcept = delete;
 	public:
-		void UpdateTree(move_id_t move)
+		using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
+		template<KTR::duration::ValidDurationType durT>
+		durT UpdateTree(move_id_t move)
 		{
-
+			auto prev = clock_type::Now();
 			m_pool->Pause();
 			auto& children = m_current->children[static_cast<std::size_t>(root)];
 			node_id_t child = children.firstChild;
@@ -266,6 +268,10 @@ namespace AI21::mcts
 			}
 			SwapTree(it, move);
 			m_pool->Resume();
+			auto now = clock_type::Now();
+
+			return KTR::chrono::Function::DurationCast<durT>(now - prev);
+
 		}
 		using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
 		static void ExecuteLoop(void* mctsPtr,ThreadContext& context)
@@ -289,9 +295,8 @@ namespace AI21::mcts
 			}
 		}
 		template<KTR::duration::ValidDurationType durT>
-		[[nodiscard]] move_id_t PickAction(durT duration, std::size_t maxSim)
+		[[nodiscard]] move_id_t PickAction(durT duration,durT margin = KTR::duration::milli_seconds_type<>(0))
 		{
-			static constexpr auto margin = KTR::duration::milli_seconds_type<>(200); 
 			assert(duration > margin && "no time for pick an action");
 
 			const auto deadline = duration - margin;
