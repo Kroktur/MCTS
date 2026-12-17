@@ -4,12 +4,13 @@
 #include <cmath>
 #include "BFS.h"
 #include "IGameState.h"
+#include <algorithm>
 
 
 
 
 
-struct QuoridorGameState : public mcts::IGameState<2, QuoridorGameState>
+struct QuoridorGameState : public AI21::mcts::IGameState<2, QuoridorGameState>
 {
 public:
 	static constexpr std::uint8_t playerCountImpl()
@@ -22,7 +23,7 @@ public:
 	}
 	bool IsTerminalImpl() const override
 	{
-		return winner() != -1;
+		return winner() != -1 || m_simSteps >= 10;
 	}
 	float GetPlayerResultImpl(std::uint8_t id) const
 	{
@@ -43,7 +44,7 @@ public:
 		int dOpp = distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls);
 
 		float score = static_cast<float>(dOpp - dMe);
-		score += 0.25f * (m_wallsLeft[id] - m_wallsLeft[adv]);
+		score += 0.5f * (m_wallsLeft[id] - m_wallsLeft[adv]);
 		score += (m_current == id) ? 0.5f : -0.5f;
 
 		return 1.f / (1.f + std::exp(-0.3f * score));
@@ -236,12 +237,24 @@ public:
 	}
 	void SimulatePlayImpl(KTR::Random::default_bit_gen_type& g) override
 	{
-		if (m_wallsLeft[m_current] > 0 && g() % 100 < 20)
-		{
-			uint8_t adv = 1 - m_current;
-			uint8_t goalAdv = (adv == 0) ? 8 : 0;
-			int avant = distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls);
+		++m_simSteps;
+		uint8_t moi = m_current;
+		uint8_t adv = 1 - moi;
+		uint8_t goalMoi = (moi == 0) ? 8 : 0;
+		uint8_t goalAdv = (adv == 0) ? 8 : 0;
 
+		// distances des deux joueurs (calculées une fois, réutilisées plus bas)
+		uint8_t distMoi[81];
+		distanceMap(goalMoi, m_hWalls, m_vWalls, distMoi);
+		int dMoi = distMoi[m_pawn[moi]];
+		int dAdv = (m_wallsLeft[moi] > 0) ? distanceToGoal(m_pawn[adv], goalAdv, m_hWalls, m_vWalls) : 0;
+
+		// en tête (ou à égalité, puisque c'est à moi de jouer) : je garde mes murs
+		// en retard : je pose des murs plus souvent
+		int chanceMur = (dMoi <= dAdv) ? 5 : 40;
+
+		if (m_wallsLeft[moi] > 0 && static_cast<int>(g() % 100) < chanceMur)
+		{
 			std::bitset<64> cutH, cutV;
 			markPathCuts(adv, cutH, cutV);
 
@@ -261,18 +274,21 @@ public:
 
 				bool horizontal = (m < 200);
 				uint64_t i = horizontal ? m - 100 : m - 200;
-				bool legal = horizontal ? isLegalHorizontalWall(i) : isLegalVerticalWall(i);
-				if (!legal) continue;
+				bool rentre = horizontal ? fitsHorizontalWall(i) : fitsVerticallWall(i);
+				if (!rentre) continue;
 
 				std::bitset<64> h = m_hWalls, v = m_vWalls;
 				if (horizontal) h.set(i); else v.set(i);
-				int apres = distanceToGoal(m_pawn[adv], goalAdv, h, v);
 
-				if (apres > avant)
-				{
-					PlayImpl(m);
-					return;
-				}
+				// le mur doit rallonger le chemin adverse (-1 = adversaire enfermé : interdit)
+				int apres = distanceToGoal(m_pawn[adv], goalAdv, h, v);
+				if (apres <= dAdv) continue;
+
+				// et ne pas m'enfermer moi-même
+				if (distanceToGoal(m_pawn[moi], goalMoi, h, v) < 0) continue;
+
+				PlayImpl(m);
+				return;
 			}
 		}
 
@@ -289,14 +305,10 @@ public:
 			return;
 		}
 
-		uint8_t goal = (m_current == 0) ? 8 : 0;
-		uint8_t dist[81];
-		distanceMap(goal, m_hWalls, m_vWalls, dist);
-
 		uint64_t meilleur = coups[0];
 		for (auto c : coups)
 		{
-			if (dist[c] < dist[meilleur])
+			if (distMoi[c] < distMoi[meilleur])
 			{
 				meilleur = c;
 			}
@@ -460,6 +472,7 @@ public:
 	uint8_t m_pawn[2] = { 4, 76 };
 	uint8_t m_wallsLeft[2] = { 10, 10 };
 	uint8_t m_current = 0;
+	uint8_t m_simSteps = 0;
 
 
 	std::bitset<64> m_hWalls;

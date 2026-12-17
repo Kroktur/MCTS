@@ -182,4 +182,31 @@ namespace KTR::Meta
 	using trait_name##_t = trait_name<T>::value_type;        \
 
 
-#endif 
+#define KTR_DEFINE_HAS_FUNCTION_NAME(name) \
+template<typename T,typename Rt,typename ...ArgsT> \
+concept has_function_##name = requires(T t, ArgsT...args) \
+{ \
+	{ t.name(args...) } -> std::same_as<Rt>; \
+}; \
+template<typename ,typename ,typename ...> \
+struct has_function_##name##_trait :  KTR::Meta::false_type{}; \
+template<typename T,typename Rt,typename ...ArgsT> requires(has_function_##name<T,Rt,ArgsT...>) \
+struct has_function_##name##_trait<T,Rt,ArgsT...> :  KTR::Meta::true_type{}; \
+template<typename T,typename Rt,typename ...ArgsT> \
+static constexpr bool has_function_##name##_v = has_function_##name##_trait<T,Rt,ArgsT...>::value;
+
+#define KTR_DEFINE_HAS_FUNCTION_STATIC_NAME(name) \
+template<typename T,typename Rt,typename ...ArgsT> \
+concept has_function_static_##name = requires(T t, ArgsT...args) \
+{ \
+	{ T::name(args...) } -> std::same_as<Rt>; \
+}; \
+template<typename ,typename ,typename ...> \
+struct has_function_static_##name##_trait :  KTR::Meta::false_type{}; \
+template<typename T,typename Rt,typename ...ArgsT> requires(has_function_static_##name<T,Rt,ArgsT...>) \
+struct has_function_static_##name##_trait<T,Rt,ArgsT...> :  KTR::Meta::true_type{}; \
+template<typename T,typename Rt,typename ...ArgsT> \
+static constexpr bool has_function_static_##name##_v = has_function_static_##name##_trait<T,Rt,ArgsT...>::value;
+
+
+#endif

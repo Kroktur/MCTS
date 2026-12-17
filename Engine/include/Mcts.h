@@ -18,10 +18,9 @@
 #include "WhileThreadLoop.h"
 //TODO Implement MCTS Solver
 //https://www.researchgate.net/publication/220962507_Monte-Carlo_Tree_Search_Solver
-
 //TODO doxygen documentation
 
-namespace mcts
+namespace AI21::mcts
 {
 	template<typename T>
 	using container_t = std::vector<T>;
@@ -31,18 +30,14 @@ namespace mcts
 
 	struct Node
 	{
-		// thread safe 
 		node_id_t parent = invalidNodeId;
 	};
 	using node_t = Node;
 
 	struct Child
 	{
-		// thread safe
 		std::uint32_t childCount = 0;
-		// thread semi safe
 		node_id_t firstChild = invalidNodeId;
-		// not thread safe
 		std::uint8_t flag = 0;
 	};
 	using child_t = Child;
@@ -52,7 +47,6 @@ namespace mcts
 
 	struct Move
 	{
-		// thread safe
 		move_id_t action = invalidMove;
 	};
 	using move_t = Move;
@@ -79,9 +73,7 @@ namespace mcts
 
 	struct Stats
 	{
-		// non thread safe
 		std::uint32_t n = 0;
-		// non thread safe
 		ft_t w = 0;
 	};
 
@@ -89,9 +81,7 @@ namespace mcts
 
 	struct Infos
 	{
-		// thread safe
 		player_id_t playerId = invalidPlayerId;
-		// non thread safe
 		std::uint8_t flags = static_cast<std::uint8_t>(StatFlags::None);
 	};
 
@@ -106,6 +96,9 @@ namespace mcts
 		using game_state_t = T;
 		static constexpr player_id_t playerCount = game_state_t::GetPlayerCount();
 		friend struct NodeTree<T,simCountT,CV,vlossT>;
+		template<validAtomicT atomicT>
+		using volatileAddr_t = threads::VolatileAddr<atomicT>;
+
 		Area() = default;
 		Area(const Area&) = default;
 		Area(Area&&) noexcept = default;
@@ -135,9 +128,9 @@ namespace mcts
 			size += count;
 		}
 
-		bool SafeTryAllocate(std::size_t count,std::size_t& oldLast)
+		[[nodiscard]] bool SafeTryAllocate(std::size_t count,std::size_t& oldLast)
 		{
-			VolatileAddr<std::size_t> sizeAddr(&size);
+			volatileAddr_t<std::size_t> sizeAddr(&size);
 			std::size_t expected = sizeAddr.Load();
 			for (;;)
 			{
@@ -223,7 +216,8 @@ namespace mcts
 		using Area_t = Area <game_state_t,maxSim,C,vLoss> ;
 		static constexpr player_id_t playerCount = game_state_t::GetPlayerCount();
 		static constexpr node_id_t root = static_cast<node_id_t>(0);
-
+		template<validAtomicT atomicT>
+		using volatileAddr_t = threads::VolatileAddr<atomicT>;
 		struct ThreadContext
 		{
 			game_state_t state;                         
@@ -248,18 +242,19 @@ namespace mcts
 			m_current->infos[root].playerId = startState.GetPlayerId();
 
 			m_copyRootGameState = startState;
-			m_pool = std::make_unique<WhileThreadPool<TypeContainer<ThreadContext>,NodeTree::ExecuteLoop>>(m_threadCount, static_cast<void*>(this),m_context);
+			m_pool = std::make_unique<threads::WhileThreadPool<KTR::Meta::typelist<ThreadContext>,NodeTree::ExecuteLoop>>(m_threadCount, static_cast<void*>(this),m_context);
 		}
 		NodeTree(const NodeTree& other) = delete;
-		NodeTree& operator=(const NodeTree&) = delete;
 		NodeTree(NodeTree&& other) noexcept = delete;
 		~NodeTree() = default;
-
+		NodeTree& operator=(const NodeTree&) = delete;
 		NodeTree& operator=(NodeTree&& other) noexcept = delete;
 	public:
-		void UpdateTree(move_id_t move)
+		using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
+		template<KTR::duration::ValidDurationType durT>
+		durT UpdateTree(move_id_t move)
 		{
-
+			auto prev = clock_type::Now();
 			m_pool->Pause();
 			auto& children = m_current->children[static_cast<std::size_t>(root)];
 			node_id_t child = children.firstChild;
@@ -273,11 +268,12 @@ namespace mcts
 			}
 			SwapTree(it, move);
 			m_pool->Resume();
+			auto now = clock_type::Now();
+
+			return KTR::chrono::Function::DurationCast<durT>(now - prev);
+
 		}
 		using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
-
-
-
 		static void ExecuteLoop(void* mctsPtr,ThreadContext& context)
 		{
 			static constexpr std::size_t sampling = 16;
@@ -291,19 +287,16 @@ namespace mcts
 					continue;
 
 				if (ptr->Expand(node))
-					ptr->Simulate(context, node, maxSim);
+					NodeTree::Simulate(context, node, maxSim);
 
 				for (player_id_t j = 0; j < static_cast<std::size_t>(playerCount); ++j)
 					context.res[static_cast<std::size_t>(j)] = context.state.GetPlayerResult(j);
 				ptr->RetroPropagation(context, node);
 			}
 		}
-
-
 		template<KTR::duration::ValidDurationType durT>
-		move_id_t PickAction(durT duration, std::size_t maxSim)
+		[[nodiscard]] move_id_t PickAction(durT duration,durT margin = KTR::duration::milli_seconds_type<>(0))
 		{
-			static constexpr auto margin = KTR::duration::milli_seconds_type<>(200); 
 			assert(duration > margin && "no time for pick an action");
 
 			const auto deadline = duration - margin;
@@ -319,7 +312,6 @@ namespace mcts
 			m_pool->Resume();
 			return moveR;
 		}
-
 	private:
 		[[nodiscard]] node_id_t Best(node_id_t current)
 		{
@@ -397,7 +389,6 @@ namespace mcts
 				}
 			}
 		} 
-
 		[[nodiscard]] node_id_t Select(ThreadContext& context,node_id_t current)
 		{
 			for (;;)
@@ -407,13 +398,13 @@ namespace mcts
 				if (current != root)
 					context.state.Play(m_current->actions[static_cast<std::size_t>(current)].action);
 
-				VolatileAddr<std::uint32_t> nAddr(&m_current->stats[static_cast<std::size_t>(current)].n);
-				VolatileAddr<std::uint8_t> flagAddr(&m_current->infos[static_cast<std::size_t>(current)].flags);
+				volatileAddr_t<std::uint32_t> nAddr(&m_current->stats[static_cast<std::size_t>(current)].n);
+				volatileAddr_t<std::uint8_t> flagAddr(&m_current->infos[static_cast<std::size_t>(current)].flags);
 				std::uint32_t r = nAddr.FetchAdd(1);
 
 				if (current != root)
 				{
-					VolatileAddr<ft_t> wAddr(&m_current->stats[static_cast<std::size_t>(current)].w);
+					volatileAddr_t<ft_t> wAddr(&m_current->stats[static_cast<std::size_t>(current)].w);
 					wAddr.FetchSub(vLoss);
 				}
 
@@ -427,8 +418,8 @@ namespace mcts
 				if (flagAddr.Load() & (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag)))
 					return current;
 
-				//TODO not safe
-				VolatileAddr<node_id_t> fChildAddr(&m_current->children[static_cast<std::size_t>(current)].firstChild);
+				
+				volatileAddr_t<node_id_t> fChildAddr(&m_current->children[static_cast<std::size_t>(current)].firstChild);
 				if (fChildAddr.Load() == invalidNodeId)
 				{
 					if (!NodeTree::TryExpandChild(context,current))
@@ -448,8 +439,8 @@ namespace mcts
 				for (std::uint32_t i = 0; i < count; ++i, ++curChild)
 				{
 					auto& cStat = m_current->stats[static_cast<std::size_t>(curChild)];
-					VolatileAddr<std::uint32_t> nCAddr(&cStat.n);
-					VolatileAddr<ft_t> wCAddr(&cStat.w);
+					volatileAddr_t<std::uint32_t> nCAddr(&cStat.n);
+					volatileAddr_t<ft_t> wCAddr(&cStat.w);
 
 					if (nCAddr.Load() == 0)
 					{
@@ -482,13 +473,13 @@ namespace mcts
 			if (current == root)
 				return false;
 
-			VolatileAddr<std::uint8_t> flagAddr(&m_current->infos[static_cast<std::size_t>(current)].flags);
+			volatileAddr_t<std::uint8_t> flagAddr(&m_current->infos[static_cast<std::size_t>(current)].flags);
 			std::uint8_t mask = (static_cast<std::uint8_t>(StatFlags::TerminalFlag) | static_cast<std::uint8_t>(StatFlags::SolvedFlag));
 			if (flagAddr.Load() & mask)
 				return false;
 			return true;
 		}
-		void Simulate(ThreadContext& context,node_id_t current, std::size_t maxSim)
+		static void Simulate(ThreadContext& context,node_id_t current, std::size_t maxSim)
 		{
 			if (current == root)
 				return;
@@ -515,17 +506,15 @@ namespace mcts
 					player_id_t player = m_current->infos[static_cast<std::size_t>(current)].playerId;
 					assert(player < playerCount);
 
-					VolatileAddr<ft_t> wAddr(&stat.w);
-					wAddr.FetchAdd(context.res[static_cast<std::size_t>(player)] +vLoss);
+					volatileAddr_t<ft_t> wAddr(&stat.w);
+					wAddr.FetchAdd(context.res[static_cast<std::size_t>(player)] + vLoss);
 				}
 				current = parent;
 			}
 		}
-
-		 
 		[[nodiscard]] bool TryExpandChild(ThreadContext& context,node_id_t parent)
 		{
-			VolatileAddr<std::uint8_t> eAddr(&m_current->children[parent].flag);
+			volatileAddr_t<std::uint8_t> eAddr(&m_current->children[parent].flag);
 			std::uint8_t result = eAddr.CompareExchange(1, 0);
 			if (result != 0)
 				return false;
@@ -534,7 +523,7 @@ namespace mcts
 
 			if (context.moves.empty())
 			{
-				VolatileAddr<std::uint8_t> f(&m_current->infos[static_cast<std::size_t>(parent)].flags);
+				volatileAddr_t<std::uint8_t> f(&m_current->infos[static_cast<std::size_t>(parent)].flags);
 				std::uint8_t mask = static_cast<std::uint8_t>(StatFlags::TerminalFlag)| static_cast<std::uint8_t>(StatFlags::SolvedFlag);
 				f.FetchOr(mask);
 				return false;
@@ -557,7 +546,7 @@ namespace mcts
 				m_current->infos[last].playerId = mover;
 			}
 
-			VolatileAddr<node_id_t> fChildAddr(&children.firstChild);
+			volatileAddr_t<node_id_t> fChildAddr(&children.firstChild);
 			fChildAddr.Store(firstChildId);
 			children.childCount = static_cast<std::uint32_t>(context.moves.size());
 
@@ -570,7 +559,7 @@ namespace mcts
 		Area_t* m_current = nullptr;
 		Area_t* m_other = nullptr;
 		std::size_t m_threadCount;
-		std::unique_ptr<WhileThreadPool<TypeContainer<ThreadContext>, NodeTree::ExecuteLoop>> m_pool;
+		std::unique_ptr<threads::WhileThreadPool<KTR::Meta::typelist<ThreadContext>, NodeTree::ExecuteLoop>> m_pool;
 	};
 
 
