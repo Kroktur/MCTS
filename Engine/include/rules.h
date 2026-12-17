@@ -12,6 +12,10 @@
 
 struct QuoridorGameState : public AI21::mcts::IGameState<2, QuoridorGameState>
 {
+	thread_local static std::vector<std::uint64_t> coups;
+	thread_local static std::vector<uint8_t> path;
+
+
 public:
 	static constexpr std::uint8_t playerCountImpl()
 	{
@@ -285,8 +289,8 @@ public:
             return;
         }
     }
-
-    std::vector<std::uint64_t> coups;
+	// TODO here
+	coups.clear();
     GetPawnMoves(coups);
     if (coups.empty())
     {
@@ -420,7 +424,8 @@ public:
 
 	void markPathCuts(uint8_t player, std::bitset<64>& cutH, std::bitset<64>& cutV) const
 	{
-		std::vector<uint8_t> path;
+		//TODO here
+		path.clear();
 		uint8_t goal = (player == 0) ? 8 : 0;
 		if (!hasPath(m_pawn[player], goal, m_hWalls, m_vWalls, path))
 		{
@@ -449,7 +454,8 @@ public:
 
 	bool playerPath(uint8_t player) const
 	{
-		std::vector<uint8_t> path;
+		//TODO here 
+		path.clear();
 
 		uint8_t goalY = (player == 0) ? 8 : 0;
 
@@ -471,5 +477,5 @@ public:
 	std::bitset<64> m_hWalls;
 	std::bitset<64> m_vWalls;
 };
-
-
+inline thread_local std::vector<std::uint8_t> QuoridorGameState::path = {};
+inline thread_local std::vector<std::uint64_t> QuoridorGameState::coups = {};

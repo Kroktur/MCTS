@@ -77,16 +77,17 @@ Instruction play(KTR::duration::milli_seconds_type<> duration)
     std::uint64_t move = tree->PickAction(duration, KTR::duration::milli_seconds_type<>(MARGIN));
     return ToInstruction(move);
 }
-
+using clock_type = KTR::chrono::Clock<KTR::chrono::native_clock_type::high_resolution>;
 
 void Start(int id,int thread,int budget)
 {
+    auto prev = clock_type::Now();
     tree = std::make_unique<AI21::mcts::NodeTree<QuoridorGameState>>(thread /*== 1 ? 1 : thread - 1*/, QuoridorGameState{}, 6'700'000, KTR::Random::default_seed_gen_type()());
     if (id == 0)
     {
         KTR::duration::milli_seconds_type<> tPoint = KTR::duration::milli_seconds_type<>(static_cast<KTR::duration::milli_seconds_type<>::rep>(budget));
-
-        Send(play(tPoint));
+        auto now = clock_type::Now();
+        Send(play(tPoint - KTR::chrono::Function::DurationCast< KTR::duration::milli_seconds_type<>>(now - prev)));
     }
 }
 
@@ -112,6 +113,7 @@ std::uint64_t ToGameMove(const Instruction& i)
 
 void enemyMoving(const Instruction& instruction,int budget)
 {
+
     if (instruction.c == 'H' || instruction.c == 'V')
     {
         if (instruction.x > 7) return;
